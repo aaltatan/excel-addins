@@ -97,12 +97,17 @@ def lost_dates(t):
 
 
 def lost_time(t):
-    for tool, option in (("Read text as dates", "dmy"), ("Hijri / Gregorian", "to hijri")):
+    # reading keeps a real date as it is, the Hijri text holds only the day
+    for tool, option, lost, results in (
+        ("Read text as dates", "dmy", 0, column("New", 46000.5, 46001)),
+        ("Hijri / Gregorian", "to hijri", 1, column("New", "18/06/1447", "19/06/1447")),
+    ):
         t.ws.Cells.Clear()
         fill(t, column("Day", 46000.5, 46001))
         dates(t, "A2:A3", "yyyy-mm-dd hh:mm")
 
-        t.same(run(t, step(tool, "Day", "New", option)), ("", 0, 1), tool)
+        t.same(run(t, step(tool, "Day", "New", option)), ("", 0, lost), tool)
+        t.same(values(t, "B1:B3"), results, tool)
 
 
 def lost_errors(t):

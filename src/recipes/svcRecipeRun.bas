@@ -207,7 +207,7 @@ End Function
 
 ' How many inputs the results no longer hold. A pattern may empty a text on purpose, so
 ' without ofDates only error values count: the regex tool reads them as "".
-' A date with a time counts for both date tools, though only the Hijri one drops the time.
+' A date that became a Hijri text has lost its time, if it had one.
 Private Function LostIn(ByRef inputs As Variant, ByVal results As Variant, ByVal ofDates As Boolean) As Long
 
     Dim rowIndex As Long
@@ -219,8 +219,8 @@ Private Function LostIn(ByRef inputs As Variant, ByVal results As Variant, ByVal
             isLost = True
         ElseIf Not ofDates Then
             isLost = False
-        ElseIf VarType(inputs(rowIndex, 1)) = vbDate Then
-            isLost = (CDbl(inputs(rowIndex, 1)) <> Int(CDbl(inputs(rowIndex, 1))) Or IsEmpty(results(rowIndex, 1)))
+        ElseIf VarType(inputs(rowIndex, 1)) = vbDate And VarType(results(rowIndex, 1)) = vbString Then
+            isLost = (CDbl(inputs(rowIndex, 1)) <> Int(CDbl(inputs(rowIndex, 1))))
         Else
             isLost = (Trim$(CStr(inputs(rowIndex, 1))) <> "" And IsEmpty(results(rowIndex, 1)))
         End If
