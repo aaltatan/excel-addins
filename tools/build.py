@@ -22,6 +22,15 @@ ADDINS = {
         "shared": ["coreAppState", "coreErrors", "coreMemory", "coreRange", "coreText", "coreUndo"],
         "references": [],
     },
+    "recipes": {
+        "title": "Recipes",
+        "section": "Recipes",
+        "shared": [
+            "coreAppState", "coreErrors", "coreMemory", "coreRange", "coreText", "coreUndo",
+            "svcTextTools", "svcWords", "svcDates", "svcLayout",
+        ],
+        "references": [("{3F4DACA7-160D-11D2-A8E9-00104B365C9F}", 5, 5)],
+    },
 }
 
 # the keys of a control in frmX.json; "default" depends on the control (see add_form)
