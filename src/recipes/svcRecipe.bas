@@ -396,7 +396,7 @@ End Function
 ' tool names as in TOOL_NAMES, keyword options trimmed and in one case. Texts that a tool
 ' searches for or writes (find, replace, pattern, extra characters) stay as typed. What
 ' is not recognised stays too, for CheckStep to report.
-Private Function OneStep(ByRef steps As Variant, ByVal rowIndex As Long) As String()
+Public Function OneStep(ByRef steps As Variant, ByVal rowIndex As Long) As String()
 
     Dim fields(1 To FIELD_COUNT) As String
     Dim known As Variant
