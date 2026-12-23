@@ -5,7 +5,7 @@ Attribute VB_Name = "svcReconcile"
 '
 ' The rows that match for certain leave first, by reference and then by amount
 ' and date. A tie is never settled: what is left with a candidate is Suggested,
-' the rest is Unmatched.
+' then what is left with a group of rows that adds up to it. The rest is Unmatched.
 '
 ' rowsA / rowsB: 1-based (n, 5) = source row, amount, date serial or Empty,
 '                reference, description; Empty when there are no rows
@@ -13,7 +13,9 @@ Attribute VB_Name = "svcReconcile"
 '                opposite signs, tries per row, tries in all
 ' results:       1-based (m, 6) = category, id, side, row index in rowsA/rowsB,
 '                rule, note; Empty when both tables are; one Error row, its
-'                message in note, when it failed
+'                message in note, when it failed or Esc stopped it. A Warning
+'                row names a row whose groups were not all looked at (no row
+'                index: the note says how many)
 '==============================================================================
 Option Explicit
 Option Private Module
@@ -25,6 +27,8 @@ Private Const WARNING_ROW As String = "Warning"
 Private Const ERROR_ROW As String = "Error"
 
 Private Const SUGGESTION_LIMIT As Long = 3
+Private Const PROGRESS_EVERY As Long = 100
+Private Const ESC_PRESSED As Long = 18
 
 Private Type RowTable
     count As Long
@@ -43,14 +47,27 @@ Private Type Candidate
     similarity As Double            ' -1 until a tie needs it
 End Type
 
+Private Type MemberList
+    count As Long
+    rows() As Long                  ' largest amount first
+    sums() As Currency              ' sums(n): the first n amounts added up
+    positiveCount As Long
+End Type
+
 Public Function Reconcile(ByVal rowsA As Variant, ByVal rowsB As Variant, ByVal settings As Variant) As Variant
 
     Dim tableA As RowTable
     Dim tableB As RowTable
     Dim results As Collection
     Dim lastId As Long
+    Dim triesLeft As Long
+    Dim cancelKey As Long
+    Dim failure As String
 
     On Error GoTo Failed
+
+    cancelKey = Application.EnableCancelKey
+    Application.EnableCancelKey = xlErrorHandler
 
     Set results = New Collection
 
@@ -59,21 +76,36 @@ Public Function Reconcile(ByVal rowsA As Variant, ByVal rowsB As Variant, ByVal 
 
     MatchReferences tableA, tableB, CCur(settings(0)), results, lastId
     MatchAmounts tableA, tableB, CCur(settings(0)), CDbl(settings(1)), results, lastId
+
+    triesLeft = settings(5)
+
+    SuggestGroups tableA, tableB, "A", "One to many", settings, triesLeft, results, lastId
+    SuggestGroups tableB, tableA, "B", "Many to one", settings, triesLeft, results, lastId
+
     AddUnmatched tableA, tableB, results
 
     Reconcile = ResultArray(results)
 
+    Application.EnableCancelKey = cancelKey
+    Application.StatusBar = False
+
     Exit Function
 
 Failed:
+    failure = IIf(Err.Number = ESC_PRESSED, "Stopped with Esc.", Err.Description)
+
+    Application.EnableCancelKey = cancelKey
+    Application.StatusBar = False
+
     Set results = New Collection
-    results.Add Array(ERROR_ROW, Empty, "", Empty, "", Err.Description)
+    results.Add Array(ERROR_ROW, Empty, "", Empty, "", failure)
 
     Reconcile = ResultArray(results)
 
 End Function
 
-' "" when every row is in one category and the amounts add up to those of the tables.
+' "" when every row is in one category, no suggestion holds a row twice and the amounts add
+' up to those of the tables.
 Public Function ConservationError(ByVal rowsA As Variant, ByVal rowsB As Variant, ByVal results As Variant) As String
 
     On Error GoTo Failed
@@ -102,6 +134,8 @@ End Function
 Private Function SideError(ByRef tableRows As Variant, ByRef results As Variant, ByVal side As String) As String
 
     Dim categories() As String
+    Dim suggestedRows As Object
+    Dim suggestedRow As String
     Dim rowCount As Long
     Dim resultIndex As Long
     Dim rowIndex As Long
@@ -112,6 +146,8 @@ Private Function SideError(ByRef tableRows As Variant, ByRef results As Variant,
     If IsArray(tableRows) Then rowCount = UBound(tableRows, 1)
 
     ReDim categories(0 To rowCount)
+
+    Set suggestedRows = CreateObject("Scripting.Dictionary")
 
     If IsArray(results) Then
 
@@ -130,6 +166,19 @@ Private Function SideError(ByRef tableRows As Variant, ByRef results As Variant,
                                 categories(rowIndex) & " and " & category & "."
 
                     Exit Function
+                End If
+
+                If category = SUGGESTED Then
+                    suggestedRow = results(resultIndex, 2) & "|" & rowIndex
+
+                    If suggestedRows.Exists(suggestedRow) Then
+                        SideError = "Side " & side & ", row " & tableRows(rowIndex, 1) & " is in suggestion " & _
+                                    results(resultIndex, 2) & " twice."
+
+                        Exit Function
+                    End If
+
+                    suggestedRows.Add suggestedRow, True
                 End If
 
             End If
@@ -234,6 +283,8 @@ Private Sub MatchReferences(ByRef tableA As RowTable, ByRef tableB As RowTable, 
 
     For rowA = 1 To tableA.count
 
+        If rowA Mod PROGRESS_EVERY = 0 Then ShowProgress "references", rowA, tableA.count
+
         If rowsByReference.Exists(tableA.references(rowA)) Then
 
             For Each rowB In rowsByReference(tableA.references(rowA))
@@ -287,6 +338,8 @@ Private Sub MatchAmounts(ByRef tableA As RowTable, ByRef tableB As RowTable, ByV
     ReDim nearest(0 To tableA.count, 1 To SUGGESTION_LIMIT)
 
     For rowA = 1 To tableA.count
+
+        If rowA Mod PROGRESS_EVERY = 0 Then ShowProgress "amounts and dates", rowA, tableA.count
 
         If Not tableA.placed(rowA) Then
 
@@ -568,6 +621,225 @@ Private Sub AddPair(ByRef tableA As RowTable, ByRef tableB As RowTable, ByVal ro
 
     tableA.placed(rowA) = True
     tableB.placed(rowB) = True
+
+End Sub
+
+' Suggests, for each dated row of targets still left, up to three groups of rows of others
+' that add up to it. The rows of a suggestion are left out for the targets after it.
+Private Sub SuggestGroups(ByRef targets As RowTable, ByRef others As RowTable, ByVal targetSide As String, _
+                          ByVal rule As String, ByRef settings As Variant, ByRef triesLeft As Long, _
+                          ByVal results As Collection, ByRef lastId As Long)
+
+    Dim order() As Long
+    Dim members As MemberList
+    Dim groups As Collection
+    Dim memberRows As Variant
+    Dim memberRow As Variant
+    Dim targetRow As Long
+    Dim tries As Long
+    Dim finished As Boolean
+    Dim notSearched As Long
+
+    order = OrderByAmount(others)
+
+    ReDim members.rows(0 To UBound(order))
+    ReDim members.sums(0 To UBound(order))
+
+    For targetRow = 1 To targets.count
+
+        If targetRow Mod PROGRESS_EVERY = 0 Then ShowProgress LCase$(rule), targetRow, targets.count
+
+        If targets.dated(targetRow) And Not targets.placed(targetRow) Then
+            CollectMembers others, order, targets.days(targetRow), CDbl(settings(1)), members
+
+            If Not CanReach(members, 0, settings(2), targets.amounts(targetRow), settings(0)) Then
+                ' no group can add up to it, so nothing is missed
+
+            ElseIf triesLeft <= 0 Then
+                notSearched = notSearched + 1
+
+            Else
+                Set groups = New Collection
+                tries = 0
+
+                finished = FindGroups(members, targets.amounts(targetRow), settings(0), settings(2), _
+                                      IIf(settings(4) < triesLeft, settings(4), triesLeft), tries, groups)
+
+                triesLeft = triesLeft - tries
+
+                For Each memberRows In groups
+                    lastId = lastId + 1
+                    targets.placed(targetRow) = True
+
+                    results.Add Array(SUGGESTED, lastId, targetSide, targetRow, rule, "")
+
+                    For Each memberRow In memberRows
+                        others.placed(memberRow) = True
+
+                        results.Add Array(SUGGESTED, lastId, OtherSide(targetSide), memberRow, rule, "")
+                    Next memberRow
+
+                Next memberRows
+
+                If Not finished Then
+                    results.Add Array(WARNING_ROW, Empty, targetSide, targetRow, rule, _
+                                      "The search for groups was not finished: it stopped after " & tries & " tries.")
+                End If
+
+            End If
+
+        End If
+
+    Next targetRow
+
+    If notSearched > 0 Then
+        results.Add Array(WARNING_ROW, Empty, targetSide, Empty, rule, _
+                          "Rows not searched for groups, as the tries for the whole run ran out: " & notSearched & ".")
+    End If
+
+End Sub
+
+Private Function OtherSide(ByVal side As String) As String
+
+    OtherSide = IIf(side = "A", "B", "A")
+
+End Function
+
+' The rows still left within the date tolerance of targetDay. A zero never changes a sum, so
+' it is no member.
+Private Sub CollectMembers(ByRef table As RowTable, ByRef order() As Long, ByVal targetDay As Double, _
+                           ByVal dateTolerance As Double, ByRef members As MemberList)
+
+    Dim position As Long
+    Dim rowIndex As Long
+    Dim firstDay As Double
+    Dim lastDay As Double
+
+    firstDay = targetDay - dateTolerance
+    lastDay = targetDay + dateTolerance
+
+    members.count = 0
+    members.positiveCount = 0
+
+    For position = UBound(order) To 1 Step -1
+        rowIndex = order(position)
+
+        If table.days(rowIndex) >= firstDay And table.days(rowIndex) <= lastDay Then
+
+            If table.dated(rowIndex) And Not table.placed(rowIndex) And table.amounts(rowIndex) <> 0 Then
+                members.count = members.count + 1
+                members.rows(members.count) = rowIndex
+                members.sums(members.count) = members.sums(members.count - 1) + table.amounts(rowIndex)
+
+                If table.amounts(rowIndex) > 0 Then members.positiveCount = members.count
+            End If
+
+        End If
+
+    Next position
+
+End Sub
+
+' Adds to groups up to three groups of 2 to groupLimit members that add up to amount, each an
+' array of rows. A try is one set of members looked at; False when mostTries cut the search.
+Private Function FindGroups(ByRef members As MemberList, ByVal amount As Currency, ByVal amountTolerance As Currency, _
+                            ByVal groupLimit As Long, ByVal mostTries As Long, ByRef tries As Long, _
+                            ByVal groups As Collection) As Boolean
+
+    Dim chosen() As Long
+    Dim chosenCount As Long
+    Dim passed As Long              ' members already chosen or skipped
+    Dim missing As Currency
+    Dim memberRows() As Long
+    Dim place As Long
+
+    ReDim chosen(1 To groupLimit)
+
+    missing = amount
+
+    Do
+
+        If CanReach(members, passed, groupLimit - chosenCount, missing, amountTolerance) Then
+
+            If tries >= mostTries Then Exit Function
+
+            tries = tries + 1
+            passed = passed + 1
+            chosenCount = chosenCount + 1
+            chosen(chosenCount) = passed
+            missing = missing - AmountOf(members, passed)
+
+            If chosenCount > 1 And Abs(missing) <= amountTolerance Then
+                ReDim memberRows(1 To chosenCount)
+
+                For place = 1 To chosenCount
+                    memberRows(place) = members.rows(chosen(place))
+                Next place
+
+                groups.Add memberRows
+
+                If groups.Count = SUGGESTION_LIMIT Then Exit Do
+
+            End If
+
+        Else
+
+            ' put the last one back and go on after it
+            If chosenCount = 0 Then Exit Do
+
+            passed = chosen(chosenCount)
+            missing = missing + AmountOf(members, passed)
+            chosenCount = chosenCount - 1
+        End If
+
+    Loop
+
+    FindGroups = True
+
+End Function
+
+Private Function AmountOf(ByRef members As MemberList, ByVal position As Long) As Currency
+
+    AmountOf = members.sums(position) - members.sums(position - 1)
+
+End Function
+
+' Whether 1 to mostPicks of the members after the passed ones can add up to missing: it lies
+' between the sums of the smallest and of the largest ones.
+Private Function CanReach(ByRef members As MemberList, ByVal passed As Long, ByVal mostPicks As Long, _
+                          ByVal missing As Currency, ByVal amountTolerance As Currency) As Boolean
+
+    Dim lastLargest As Long
+    Dim beforeSmallest As Long
+
+    If passed >= members.count Or mostPicks < 1 Then Exit Function
+
+    lastLargest = passed + mostPicks
+
+    If lastLargest > members.positiveCount Then lastLargest = members.positiveCount
+
+    If lastLargest <= passed Then lastLargest = passed + 1
+
+    If members.sums(lastLargest) - members.sums(passed) < missing - amountTolerance Then Exit Function
+
+    beforeSmallest = members.count - mostPicks
+
+    If beforeSmallest < members.positiveCount Then beforeSmallest = members.positiveCount
+
+    If beforeSmallest < passed Then beforeSmallest = passed
+
+    If beforeSmallest = members.count Then beforeSmallest = members.count - 1
+
+    CanReach = members.sums(members.count) - members.sums(beforeSmallest) <= missing + amountTolerance
+
+End Function
+
+' DoEvents keeps Excel from looking hung, which would keep Esc from it.
+Private Sub ShowProgress(ByVal stage As String, ByVal rowIndex As Long, ByVal rowCount As Long)
+
+    Application.StatusBar = "Reconcile, " & stage & ": row " & rowIndex & " of " & rowCount & " (Esc stops)"
+
+    DoEvents
 
 End Sub
 
