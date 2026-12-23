@@ -236,6 +236,14 @@ def options(t):
     bad("Delete column", "a", "", "", "", "", "x")
     bad("Rename column", "a")
 
+    # "|" separates the known words inside the module, so a value holding it must not pass as two of them
+    for tool, texts, message in (
+        ("Clean text", ["digits|numbers"], 'unknown option "digits|numbers".'),
+        ("Clean text", ["spaces", "keep|upper"], "Option 2 must be keep, upper, lower or title."),
+        ("Remove characters", ["digits|letters"], 'unknown option "digits|letters".'),
+    ):
+        t.same(check(t, ["a"], step(tool, "a", "", *texts)), "Step 1: " + message, f"{tool} {texts}")
+
     t.same(check(t, ["a"], step("Clean text", "a", "", "spaces, trim, digits, numbers, zeros, hidden")), "", "clean")
     t.same(check(t, ["a"], step("Remove characters", "a", "", "harakat, symbols", "-")), "", "remove")
 

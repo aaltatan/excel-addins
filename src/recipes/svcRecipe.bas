@@ -591,7 +591,7 @@ Private Function CheckOptions(ByRef fields() As String) As String
         Case "Clean text"
             CheckOptions = CheckList(fields(OPTION1), CLEAN_ACTIONS)
 
-            If InStr("|keep|upper|lower|title|", "|" & fields(OPTION2) & "|") = 0 Then
+            If Not IsOneOf(fields(OPTION2), "keep|upper|lower|title") Then
                 CheckOptions = "Option 2 must be keep, upper, lower or title."
             End If
 
@@ -643,7 +643,19 @@ Private Function CheckList(ByVal listText As String, ByVal known As String) As S
 
     For Each item In Split(listText, ", ")
 
-        If InStr("|" & known & "|", "|" & item & "|") = 0 Then CheckList = "unknown option """ & item & """."
+        If Not IsOneOf(item, known) Then CheckList = "unknown option """ & item & """."
+    Next item
+
+End Function
+
+' True when word is one of the words of known ("a|b"). Not a substring search: "a|b" is not a word.
+Private Function IsOneOf(ByVal word As String, ByVal known As String) As Boolean
+
+    Dim item As Variant
+
+    For Each item In Split(known, "|")
+
+        If word = item Then IsOneOf = True
     Next item
 
 End Function
