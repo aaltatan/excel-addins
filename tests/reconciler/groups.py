@@ -67,15 +67,18 @@ def last_try_finishes(t):
 
 
 def tries_in_all_run_out(t):
-    results = reconcile(t, dated(101, 103, 105, 107, 999), EVEN, per_row=10, in_all=15)
+    results = reconcile(t, dated(101, 103, 105, 107, 999, -99), EVEN, per_row=10, in_all=15)
+    note = "Not searched for groups: the tries for the whole run ran out."
 
-    # 999 is out of reach of any five rows, so nothing was missed for it
+    # no five rows of B reach 999 or -99, so nothing was missed for them; -99 brings all of B in reach of A
     t.same(
         warnings_of(results),
         [
             ("A", 1, ONE_TO_MANY, "The search for groups was not finished: it stopped after 10 tries."),
             ("A", 2, ONE_TO_MANY, "The search for groups was not finished: it stopped after 5 tries."),
-            ("A", None, ONE_TO_MANY, "Rows not searched for groups, as the tries for the whole run ran out: 2."),
+            ("A", 3, ONE_TO_MANY, note),
+            ("A", 4, ONE_TO_MANY, note),
+            *[("B", row, MANY_TO_ONE, note) for row in range(1, 26)],
         ],
         "warnings",
     )

@@ -14,8 +14,8 @@ Attribute VB_Name = "svcReconcile"
 ' results:       1-based (m, 6) = category, id, side, row index in rowsA/rowsB,
 '                rule, note; Empty when both tables are; one Error row, its
 '                message in note, when it failed or Esc stopped it. A Warning
-'                row names a row whose groups were not all looked at (no row
-'                index: the note says how many)
+'                row names a row whose groups were not all looked at, or not
+'                at all
 '==============================================================================
 Option Explicit
 Option Private Module
@@ -638,7 +638,6 @@ Private Sub SuggestGroups(ByRef targets As RowTable, ByRef others As RowTable, B
     Dim targetRow As Long
     Dim tries As Long
     Dim finished As Boolean
-    Dim notSearched As Long
 
     order = OrderByAmount(others)
 
@@ -656,7 +655,8 @@ Private Sub SuggestGroups(ByRef targets As RowTable, ByRef others As RowTable, B
                 ' no group can add up to it, so nothing is missed
 
             ElseIf triesLeft <= 0 Then
-                notSearched = notSearched + 1
+                results.Add Array(WARNING_ROW, Empty, targetSide, targetRow, rule, _
+                                  "Not searched for groups: the tries for the whole run ran out.")
 
             Else
                 Set groups = New Collection
@@ -691,11 +691,6 @@ Private Sub SuggestGroups(ByRef targets As RowTable, ByRef others As RowTable, B
         End If
 
     Next targetRow
-
-    If notSearched > 0 Then
-        results.Add Array(WARNING_ROW, Empty, targetSide, Empty, rule, _
-                          "Rows not searched for groups, as the tries for the whole run ran out: " & notSearched & ".")
-    End If
 
 End Sub
 
