@@ -1,6 +1,6 @@
 # Excel add-ins
 
-Eight small Excel add-ins (`.xlam`) for working faster in worksheets. Each one opens a form
+Nine small Excel add-ins (`.xlam`) for working faster in worksheets. Each one opens a form
 with a keyboard shortcut and is independent. Install only the ones you want.
 
 | Add-in | Shortcut | What it does | Download |
@@ -12,17 +12,31 @@ with a keyboard shortcut and is independent. Install only the ones you want.
 | Time Picker | Ctrl+Shift+T | Pick a time into the active cell | [Time Picker.xlam](addins/Time%20Picker.xlam) |
 | Date Time Picker | Ctrl+Shift+Q | Pick a date and a time into the active cell | [Date Time Picker.xlam](addins/Date%20Time%20Picker.xlam) |
 | Input As String | Ctrl+Shift+A | Type a value that is stored as text, for example `007` keeps its zeros | [Input As String.xlam](addins/Input%20As%20String.xlam) |
+| Reconciler | Ctrl+Shift+M | Match two tables by amount, such as a bank statement and a ledger, and report what agrees and what doesn't | [Reconciler.xlam](addins/Reconciler.xlam) |
 | Functions | – | Worksheet functions such as `=zfill()`, `=unique()`, `=dateDifference()`, `=sumEvens()` | [Functions.xlam](addins/Functions.xlam) |
 
 While an add-in is loaded, its shortcut takes the place of any Excel shortcut on the same keys,
-for example Ctrl+Shift+G (Workbook Statistics) and Ctrl+Shift+P.
+for example Ctrl+Shift+G (Workbook Statistics), Ctrl+Shift+P and Ctrl+Shift+M (the edit, chat and
+plan modes of the Copilot pane).
 
 Requirements: Excel for Windows (desktop) with macros. The add-ins don't work in Excel for the
 web or on a Mac.
 
+## Reconciler
+
+- **Matched:** the only pair with the same reference and amount, or with the same amount and a close
+  date. The tolerances for amounts and dates are yours to set.
+- **Suggested:** everything less certain: several candidates, different references, no dates, or one
+  row against a group of rows. The add-in never settles these for you.
+- The report is a new workbook that is not saved yet, and your two tables don't change.
+- To accept suggestions, type Yes beside them in the report and press Ctrl+Shift+M there again. Notes
+  typed beside a suggestion go away with it.
+- Suggestions can't be applied while a sheet of the report holds an Excel table, or merged cells where
+  the add-in writes. Convert the table to a range, or unmerge the cells, first.
+
 ## Install
 
-### Option 1: script (all eight at once)
+### Option 1: script (all nine at once)
 
 1. Download this repository: **Code › Download ZIP**, and extract it.
 2. Close Excel.

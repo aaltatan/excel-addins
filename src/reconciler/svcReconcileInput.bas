@@ -12,8 +12,34 @@ Private Const LARGEST_AMOUNT As Double = 400000000000000#
 Private Const DAY_AFTER_LAST As Double = 2958466
 Private Const DAYS_TO_1904 As Long = 1462
 
-' source:  one block of cells, read down to the last used row. Its first row holds the headers,
-'          blank or not; in whole columns, the first used row
+Public Const SEVERAL_AREAS As String = "Choose one block of cells, not several."
+
+' The rows of the source that are read: its first row holds the headers, blank or not (in whole
+' columns, the first used row), and the last used row is the last.
+Public Function TableBlock(ByVal source As Range) As Range
+
+    Dim sheet As Worksheet
+    Dim firstRow As Long
+    Dim lastRow As Long
+
+    Set sheet = source.Worksheet
+
+    If source.Rows.Count = sheet.Rows.Count Then
+        firstRow = sheet.UsedRange.Row
+    Else
+        firstRow = source.Row
+    End If
+
+    lastRow = sheet.UsedRange.Row + sheet.UsedRange.Rows.Count - 1
+
+    ' a range under the used one keeps its header row alone
+    If lastRow < firstRow Then lastRow = firstRow
+
+    Set TableBlock = Application.Intersect(source, sheet.Rows(firstRow & ":" & lastRow))
+
+End Function
+
+' source:  one block of cells (see TableBlock)
 ' columns: 0-based (0..5) = amount, debit, credit, date, reference, description, counted
 '          in source; 0 = not given. Debit and credit are read when amount is 0
 ' result:  Array(message, rows (n, 5), skipped (k, 3), rows whose date could not be read)
@@ -22,10 +48,7 @@ Private Const DAYS_TO_1904 As Long = 1462
 '          Both are Empty when they have no rows. A blank row is in neither
 Public Function ReadTable(ByVal source As Range, ByVal columns As Variant) As Variant
 
-    Dim sheet As Worksheet
     Dim block As Range
-    Dim firstRow As Long
-    Dim lastRow As Long
     Dim given As Variant
     Dim columnValues(0 To 4) As Variant
     Dim rowValues(0 To 4) As Variant
@@ -45,7 +68,7 @@ Public Function ReadTable(ByVal source As Range, ByVal columns As Variant) As Va
     On Error GoTo Failed
 
     If source.Areas.Count > 1 Then
-        ReadTable = Array("Choose one block of cells, not several.", Empty, Empty, 0)
+        ReadTable = Array(SEVERAL_AREAS, Empty, Empty, 0)
 
         Exit Function
     End If
@@ -59,22 +82,9 @@ Public Function ReadTable(ByVal source As Range, ByVal columns As Variant) As Va
         given = Array(columns(1), columns(2), columns(3), columns(4), columns(5))
     End If
 
-    Set sheet = source.Worksheet
+    If source.Worksheet.Parent.Date1904 Then firstDay = DAYS_TO_1904
 
-    If sheet.Parent.Date1904 Then firstDay = DAYS_TO_1904
-
-    If source.Rows.Count = sheet.Rows.Count Then
-        firstRow = sheet.UsedRange.Row
-    Else
-        firstRow = source.Row
-    End If
-
-    lastRow = sheet.UsedRange.Row + sheet.UsedRange.Rows.Count - 1
-
-    ' a range under the used one keeps its header row alone
-    If lastRow < firstRow Then lastRow = firstRow
-
-    Set block = Application.Intersect(source, sheet.Rows(firstRow & ":" & lastRow))
+    Set block = TableBlock(source)
     rowCount = block.Rows.Count
 
     For place = 0 To 4
