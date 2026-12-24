@@ -115,24 +115,8 @@ Private Function RunStep(ByVal sheet As Worksheet, ByVal headerRow As Long, ByRe
     End If
 
     Select Case fields(TOOL)
-        Case "Clean text"
-            RunStep = svcTextTools.CleanText(data, HasWord(fields(OPTION1), "spaces"), HasWord(fields(OPTION1), "trim"), _
-                                             LetterCaseOf(fields(OPTION2)), HasWord(fields(OPTION1), "digits"), _
-                                             HasWord(fields(OPTION1), "numbers"), HasWord(fields(OPTION1), "zeros"), _
-                                             HasWord(fields(OPTION1), "hidden"))
-
-        Case "Remove characters"
-            RunStep = svcTextTools.RemoveCharacters(data, HasWord(fields(OPTION1), "digits"), _
-                                                    HasWord(fields(OPTION1), "letters"), _
-                                                    HasWord(fields(OPTION1), "symbols"), _
-                                                    HasWord(fields(OPTION1), "spaces"), _
-                                                    HasWord(fields(OPTION1), "harakat"), fields(OPTION2))
-
-        Case "Find and replace"
-            RunStep = svcTextTools.FindReplace(data, fields(OPTION1), fields(OPTION2), False)
-
-            ' the only message that is no failure: a month without the text is a normal month
-            If RunStep = "Nothing found." Then RunStep = ""
+        Case "Clean text", "Remove characters", "Find and replace"
+            RunStep = ChangeTexts(data, fields)
 
         Case "Regex replace", "Read text as dates", "Hijri / Gregorian"
             RunStep = ConvertColumn(header, data, fields, lostCount)
@@ -145,6 +129,11 @@ Private Function RunStep(ByVal sheet As Worksheet, ByVal headerRow As Long, ByRe
             Next letter
 
             RunStep = svcDates.WriteDateParts(data, fields(OPTION1))
+
+            ' the parts of one cell are all there or all blank
+            If RunStep = "" Then
+                lostCount = lostCount + LostIn(coreRange.ValuesOf(data), coreRange.ValuesOf(data.Offset(0, 1)), True)
+            End If
 
         Case "Fill blanks down"
             FillDown data
@@ -166,12 +155,64 @@ Private Function RunStep(ByVal sheet As Worksheet, ByVal headerRow As Long, ByRe
 
 End Function
 
+' The tools that change texts where they are. They write the whole column back, which rounds
+' numbers in a currency format and times and drops a first apostrophe in a Text column. With
+' a hidden row in it they write only the cells they change, so one is hidden for them.
+Private Function ChangeTexts(ByVal data As Range, ByRef fields() As String) As String
+
+    Dim cellValues As Variant
+    Dim rowIndex As Long
+    Dim hidesRow As Boolean
+
+    cellValues = coreRange.ValuesOf(data)
+
+    For rowIndex = 1 To UBound(cellValues, 1)
+
+        If VarType(cellValues(rowIndex, 1)) = vbString Then
+            hidesRow = (Left$(cellValues(rowIndex, 1), 1) = "'")
+        Else
+            hidesRow = Not IsEmpty(cellValues(rowIndex, 1))
+        End If
+
+        If hidesRow Then Exit For
+    Next rowIndex
+
+    If hidesRow Then data.Rows(1).EntireRow.Hidden = True
+
+    Select Case fields(TOOL)
+        Case "Clean text"
+            ChangeTexts = svcTextTools.CleanText(data, HasWord(fields(OPTION1), "spaces"), _
+                                                 HasWord(fields(OPTION1), "trim"), LetterCaseOf(fields(OPTION2)), _
+                                                 HasWord(fields(OPTION1), "digits"), _
+                                                 HasWord(fields(OPTION1), "numbers"), _
+                                                 HasWord(fields(OPTION1), "zeros"), HasWord(fields(OPTION1), "hidden"))
+
+        Case "Remove characters"
+            ChangeTexts = svcTextTools.RemoveCharacters(data, HasWord(fields(OPTION1), "digits"), _
+                                                        HasWord(fields(OPTION1), "letters"), _
+                                                        HasWord(fields(OPTION1), "symbols"), _
+                                                        HasWord(fields(OPTION1), "spaces"), _
+                                                        HasWord(fields(OPTION1), "harakat"), fields(OPTION2))
+
+        Case "Find and replace"
+            ChangeTexts = svcTextTools.FindReplace(data, fields(OPTION1), fields(OPTION2), False)
+
+            ' the only message that is no failure: a month without the text is a normal month
+            If ChangeTexts = "Nothing found." Then ChangeTexts = ""
+    End Select
+
+    If hidesRow Then data.Rows(1).EntireRow.Hidden = False
+
+End Function
+
 ' The tools that turn a column into another one: into a new column after it, or in its place.
 Private Function ConvertColumn(ByVal header As Range, ByVal data As Range, ByRef fields() As String, _
                                ByRef lostCount As Long) As String
 
     Dim result As Range
+    Dim output As Range
     Dim inputs As Variant
+    Dim matcher As VBScript_RegExp_55.RegExp
 
     inputs = coreRange.ValuesOf(data)
     InsertColumns header, 1
@@ -179,9 +220,8 @@ Private Function ConvertColumn(ByVal header As Range, ByVal data As Range, ByRef
 
     Select Case fields(TOOL)
         Case "Regex replace"
-            svcTextTools.AppendRegexReplace data, _
-                                            svcTextTools.NewRegex(fields(OPTION1), fields(OPTION3) = "i", False, True), _
-                                            fields(OPTION2)
+            Set matcher = svcTextTools.NewRegex(fields(OPTION1), fields(OPTION3) = "i", False, True)
+            svcTextTools.AppendRegexReplace data, matcher, fields(OPTION2)
 
         Case "Read text as dates"
             ConvertColumn = svcDates.ParseDates(data, fields(OPTION1) = "dmy")
@@ -192,18 +232,61 @@ Private Function ConvertColumn(ByVal header As Range, ByVal data As Range, ByRef
 
     If ConvertColumn <> "" Then Exit Function
 
-    lostCount = lostCount + LostIn(inputs, coreRange.ValuesOf(result), fields(TOOL) <> "Regex replace")
-
+    ' in place the result is copied back, not the source deleted: the rows above the header stay
     If fields(TARGET) <> "" Then
         WriteHeader header.Offset(0, 1), fields(TARGET)
+        Set output = result
+    ElseIf fields(TOOL) = "Regex replace" Then
+        CopyBackReplaced result, data, inputs, matcher
+        Set output = data
     Else
-
-        ' copied back, not the source deleted: the rows above the header stay
         result.Copy data
-        result.EntireColumn.Delete
+        Set output = data
     End If
 
+    lostCount = lostCount + LostIn(inputs, coreRange.ValuesOf(output), fields(TOOL) <> "Regex replace")
+
+    If fields(TARGET) = "" Then result.EntireColumn.Delete
+
 End Function
+
+' The regex tool makes a text of every cell. Only texts and matching cells are taken from its
+' result: a number, date or other cell that does not match stays as it is.
+Private Sub CopyBackReplaced(ByVal result As Range, ByVal data As Range, ByRef inputs As Variant, _
+                             ByVal matcher As VBScript_RegExp_55.RegExp)
+
+    Dim rowIndex As Long
+    Dim runStart As Long
+    Dim isReplaced As Boolean
+
+    For rowIndex = 1 To UBound(inputs, 1) + 1
+
+        If rowIndex > UBound(inputs, 1) Then
+            isReplaced = False
+        ElseIf IsError(inputs(rowIndex, 1)) Then
+            isReplaced = False
+        ElseIf VarType(inputs(rowIndex, 1)) = vbString Then
+            isReplaced = True
+        Else
+            isReplaced = matcher.Test(CStr(inputs(rowIndex, 1)))
+        End If
+
+        If isReplaced And runStart = 0 Then
+            runStart = rowIndex
+        ElseIf Not isReplaced And runStart > 0 Then
+
+            ' not Range.Copy: some 16 ms a call, and there may be a run every other row
+            With data.Cells(runStart, 1).Resize(rowIndex - runStart, 1)
+                .NumberFormat = "@"
+                .Value = result.Cells(runStart, 1).Resize(rowIndex - runStart, 1).Value
+            End With
+
+            runStart = 0
+        End If
+
+    Next rowIndex
+
+End Sub
 
 ' How many inputs the results no longer hold. A pattern may empty a text on purpose, so
 ' without ofDates only error values count: the regex tool reads them as "".
@@ -216,7 +299,7 @@ Private Function LostIn(ByRef inputs As Variant, ByVal results As Variant, ByVal
     For rowIndex = 1 To UBound(inputs, 1)
 
         If IsError(inputs(rowIndex, 1)) Then
-            isLost = True
+            isLost = Not IsError(results(rowIndex, 1))
         ElseIf Not ofDates Then
             isLost = False
         ElseIf VarType(inputs(rowIndex, 1)) = vbDate And VarType(results(rowIndex, 1)) = vbString Then
@@ -233,6 +316,8 @@ End Function
 ' Empty General columns right after the header's column.
 Private Sub InsertColumns(ByVal header As Range, ByVal columnCount As Long)
 
+    ' with cells copied or cut, Insert puts those in instead of empty columns
+    Application.CutCopyMode = False
     header.Offset(0, 1).Resize(1, columnCount).EntireColumn.Insert
     header.Offset(0, 1).Resize(1, columnCount).EntireColumn.NumberFormat = "General"
 
