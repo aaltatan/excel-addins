@@ -560,7 +560,7 @@ Failed:
 End Function
 
 ' Turns off the settings that a run needs off and returns them as they were, for PutBack.
-Private Function QuietSettings() As Variant
+Public Function QuietSettings() As Variant
 
     Dim calculationMode As Long
     Dim savedBooks As Collection
@@ -598,7 +598,7 @@ Private Function QuietSettings() As Variant
 
 End Function
 
-Private Sub PutBack(ByVal settings As Variant)
+Public Sub PutBack(ByVal settings As Variant)
 
     Dim book As Workbook
 
