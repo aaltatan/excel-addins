@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 REPORT = runpy.run_path(str(Path(__file__).with_name("report.py")))
-DAY, HEADER, SHEETS = (REPORT[name] for name in ("DAY", "HEADER", "SHEETS"))
+DAY, SHEETS = REPORT["DAY"], REPORT["SHEETS"]
 fill, reconcile, row, rows_of = (REPORT[name] for name in ("fill", "reconcile", "row", "rows_of"))
 
 FIELDS = ["Amount", "Debit", "Credit", "Date", "Reference", "Description"]
@@ -188,7 +188,7 @@ End Sub
 Public Function StateOf() As Variant
 
     StateOf = Array(Application.ScreenUpdating, Application.EnableEvents, Application.Calculation, _
-                    UCase$(Application.StatusBar))
+                    UCase$(Application.StatusBar), Application.EnableCancelKey)
 
 End Function
 """
@@ -466,7 +466,10 @@ def messages_of_a_run(t):
             t.same(run("Chosen", "cboAmountA"), 1, f"{label}, choices kept")
 
     stopped("Table A: The table holds no rows under its header.", "no rows", rows=0)
-    stopped("Stopped with Esc.", "esc", ("svcReconcile", "MatchReferences tableA, tableB, CCur(settings(0)), results, lastId", "Err.Raise 18"))
+    stopped(
+        "Stopped with Esc.", "esc",
+        ("svcReconcile", "MatchReferences tableA, tableB, CCur(settings(0)), results, lastId", "Err.Raise 18"),
+    )
     stopped("error: broken", "error in the form", ("frmReconciler", REPORT_CALL, 'Err.Raise 5, , "broken"'))
 
 
