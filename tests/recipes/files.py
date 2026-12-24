@@ -229,6 +229,80 @@ def blank_in_array(t):
         both_modes(t, check)
 
 
+def protected_array(t):
+    """A protected sheet does not say how far an array formula goes."""
+    rows = [["A", "B", "C", "D", "E"], [1, None, None, None, None], [1, None, None, 7, None]]
+    linked = make(t, "linked.xlsx", [[77]])
+
+    def linked_value(cell):
+        book = t.app.Workbooks.Open(str(linked))
+        cell.Formula = f"""=INDIRECT("'[linked.xlsx]"&"{book.Worksheets(1).Name}'!A1")"""
+        book.Close(False)
+
+    def one_cell(sheet):
+        sheet.Range("B2").FormulaArray = '=D2&""'
+        sheet.Protect("secret")
+
+    def both_blank(sheet):
+        sheet.Range("B2:B3").FormulaArray = '=E2:E3&""'
+        sheet.Protect("secret")
+
+    # calculated with the whole sheet, which loses the 77
+    def partly_blank(sheet):
+        sheet.Range("B2:B3").FormulaArray = '=D2:D3&""'
+        linked_value(sheet.Range("C2"))
+        sheet.Protect("secret")
+
+    # the sheet after the protected one reads the 77 too
+    def on_other_sheet(sheet):
+        first = sheet.Parent.Worksheets.Add()
+        sheet.Range("B2").Formula = f"=IF('{first.Name}'!C2=77,\"\",1)"
+        first.Range("D3").Value = 7
+        partly_blank(first)
+
+    for change, sheet_number, expected in (
+        (one_cell, 1, [["", None], [None, None]]),
+        (both_blank, 1, [["", None], ["", None]]),
+        (partly_blank, 1, [["", 77], ["7", None]]),
+        (on_other_sheet, 2, [["", None], [None, None]]),
+    ):
+        path = make(t, change.__name__ + ".xlsx", rows, change)
+        book = t.app.Workbooks.Open(str(path), 0, True)
+        name = book.Worksheets(sheet_number).Name
+        book.Close(False)
+
+        def check(mode):
+            t.same(run(t, path, sheet=name), ok(path, 2, 2), f"{path.name} {mode}")
+            t.same(saved(t, "B2:C3"), expected, f"{path.name} {mode}")
+
+        both_modes(t, check)
+
+
+def protected_missing(t):
+    """Results really missing from an array on a protected sheet are still noticed."""
+
+    def change(sheet):
+        sheet.Range("B2:B3").FormulaArray = '=D2:D3&""'
+        sheet.Protect("secret")
+
+    def with_code(sheet):
+        add_function(sheet)
+        change(sheet)
+
+    # the first cell should show 5, the second is blank
+    rows = [["A", "B", "C", "D"], [1, None, None, 5], [1, None, None, None]]
+    path = edited(t, make(t, "plain.xlsx", rows, change), stored=b"")
+
+    def check(mode):
+        t.same(run(t, path), ok(path, 2, 2), f"result {mode}")
+        t.same(saved(t, "B2:B3"), [["5"], [""]], f"cells {mode}")
+
+    both_modes(t, check)
+
+    path = edited(t, make(t, "code.xlsm", rows, with_code, 52), stored=b"")
+    both_modes(t, lambda mode: fails(t, path, STALE))
+
+
 def not_calculated(t):
     """Files from other programs hold formulas without results, or with 0 in their place."""
 
@@ -660,6 +734,8 @@ CASES = {
     "run/formulas": formulas,
     "run/stored values": stored_values,
     "run/blank in array": blank_in_array,
+    "run/protected array": protected_array,
+    "run/protected missing": protected_missing,
     "run/not calculated": not_calculated,
     "run/blank results vba": blank_results_vba,
     "run/not calculated vba": not_calculated_vba,

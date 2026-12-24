@@ -298,6 +298,10 @@ End Function
 Private Function HasMissingResult(ByVal sheet As Worksheet) As Boolean
 
     Dim other As Worksheet
+    Dim emptyResults As Collection
+    Dim leftCells As Collection
+    Dim leftSheets As Collection
+    Dim sheetIndex As Long
     Dim countErrors As Boolean
 
     If EmptyResultsOf(sheet).Count = 0 Then Exit Function
@@ -307,15 +311,36 @@ Private Function HasMissingResult(ByVal sheet As Worksheet) As Boolean
 
     If sheet.Parent.HasVBProject Then countErrors = Not HasAnyResult(sheet)
 
-    For Each other In sheet.Parent.Worksheets
+    Set leftCells = New Collection
+    Set leftSheets = New Collection
 
-        If AnyChanges(EmptyResultsOf(other), countErrors) Then
+    For Each other In sheet.Parent.Worksheets
+        Set emptyResults = EmptyResultsOf(other)
+
+        If Not CalculateOnly(emptyResults, other.ProtectContents) Then
+            leftCells.Add emptyResults
+            leftSheets.Add other
+        End If
+
+        If AnyChanges(emptyResults, countErrors) Then
             HasMissingResult = True
 
             Exit Function
         End If
 
     Next other
+
+    ' last, as it may replace stored results that formulas on the other sheets read
+    For sheetIndex = 1 To leftSheets.Count
+        leftSheets(sheetIndex).UsedRange.Calculate
+
+        If AnyChanges(leftCells(sheetIndex), countErrors) Then
+            HasMissingResult = True
+
+            Exit Function
+        End If
+
+    Next sheetIndex
 
 End Function
 
@@ -356,15 +381,56 @@ Private Function HasAnyResult(ByVal sheet As Worksheet) As Boolean
 
 End Function
 
-' True when one of these cells, all showing "", shows something else once calculated.
+' Calculates these cells and as few others as Excel allows. False when some are left: part of an
+' array formula on a protected sheet, where Excel does not say how far the array goes.
+Private Function CalculateOnly(ByVal emptyResults As Collection, ByVal isProtected As Boolean) As Boolean
+
+    Dim pieces As Collection
+    Dim piece As Variant
+
+    CalculateOnly = True
+
+    If isProtected Then
+        Set pieces = New Collection
+
+        For Each piece In emptyResults
+
+            ' Null when only some cells are in an array
+            If piece.HasArray = False Then
+                pieces.Add piece
+            ElseIf Not IsCalculated(piece) Then
+                CalculateOnly = False
+            End If
+
+        Next piece
+
+    Else
+        Set pieces = WithWholeArrays(emptyResults)
+    End If
+
+    For Each piece In coreRange.UnionsOf(pieces)
+        piece.Calculate
+    Next piece
+
+End Function
+
+' False when the cells hold part of an array formula: Calculate raises for them.
+Private Function IsCalculated(ByVal block As Range) As Boolean
+
+    On Error GoTo Failed
+
+    block.Calculate
+    IsCalculated = True
+
+Failed:
+
+End Function
+
+' True when one of these cells, all "" in the file, now shows something else.
 Private Function AnyChanges(ByVal emptyResults As Collection, ByVal countErrors As Boolean) As Boolean
 
     Dim piece As Variant
     Dim cellValue As Variant
-
-    For Each piece In coreRange.UnionsOf(WithWholeArrays(emptyResults))
-        piece.Calculate
-    Next piece
 
     For Each piece In emptyResults
 
