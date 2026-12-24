@@ -196,6 +196,39 @@ def stored_values(t):
         both_modes(t, check)
 
 
+def blank_in_array(t):
+    """An array formula over several cells, one of them blank: Excel calculates it whole or not at all."""
+    rows = [["A", "B", "C", "D"], [1, None, None, None], [1, None, None, 7]]
+
+    def array(sheet):
+        # needs no list separator, which FormulaArray takes from the system
+        sheet.Range("B2:B3").FormulaArray = '=D2:D3&""'
+
+    def on_other_sheet(sheet):
+        other = sheet.Parent.Worksheets.Add()
+        sheet.Move(other)
+        other.Range("D3").Value = 7
+        array(other)
+        sheet.Range("B2").Formula = '=IF(A2=1,"","x")'
+
+    def with_code(sheet):
+        add_function(sheet)
+        array(sheet)
+        sheet.Range("C2").Formula = "=MyF(A2)"
+
+    for path, expected in (
+        (make(t, "array.xlsx", rows, array), [["", None], ["7", None]]),
+        (make(t, "other.xlsx", rows, on_other_sheet), [["", None], [None, None]]),
+        (make(t, "code.xlsm", rows, with_code, 52), [["", 5], ["7", None]]),
+    ):
+
+        def check(mode):
+            t.same(run(t, path), ok(path, 2, 2), f"{path.name} {mode}")
+            t.same(saved(t, "B2:C3"), expected, f"{path.name} {mode}")
+
+        both_modes(t, check)
+
+
 def not_calculated(t):
     """Files from other programs hold formulas without results, or with 0 in their place."""
 
@@ -556,11 +589,24 @@ def already_open(t):
 
 
 def nothing_open(t):
-    """Excel has no calculation mode while no workbook is open."""
+    """Excel has no calculation mode while no workbook is open, and takes one from the next that opens."""
     path = make(t, "a.xlsx", [["A"], ["x"]])
     t.ws.Parent.Close(False)
 
+    def new_mode(label):
+        book = t.app.Workbooks.Add()
+        t.same(t.app.Calculation, AUTOMATIC, f"mode of a new workbook {label}")
+        book.Close(False)
+
+    fails(t, path, "The file has no sheet", sheet="none")
+    new_mode("after a failure")
+
     t.same(run(t, path), ok(path, 1, 1), "result")
+    new_mode("after a success")
+
+    with zipfile.ZipFile(t.tmp / "out.xlsx") as output:
+        t.same(re.findall(rb'calcMode="[^"]*"', output.read("xl/workbook.xml")), [], "mode in the output")
+
     t.same(saved(t, "A1:A2"), [["New"], ["x"]], "cells")
 
 
@@ -613,6 +659,7 @@ def copy_of_sheet(t):
 CASES = {
     "run/formulas": formulas,
     "run/stored values": stored_values,
+    "run/blank in array": blank_in_array,
     "run/not calculated": not_calculated,
     "run/blank results vba": blank_results_vba,
     "run/not calculated vba": not_calculated_vba,

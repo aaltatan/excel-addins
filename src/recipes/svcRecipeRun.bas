@@ -154,6 +154,9 @@ Done:
 
     If Not original Is Nothing Then original.Close SaveChanges:=False
 
+    ' while a workbook is still open: without one the mode cannot be set
+    Application.Calculation = before(0)
+
     If message <> "" Then
         book.Close SaveChanges:=False
         Set book = Nothing
@@ -353,31 +356,64 @@ Private Function HasAnyResult(ByVal sheet As Worksheet) As Boolean
 
 End Function
 
+' True when one of these cells, all showing "", shows something else once calculated.
 Private Function AnyChanges(ByVal emptyResults As Collection, ByVal countErrors As Boolean) As Boolean
 
-    Dim chunk As Variant
-    Dim area As Range
+    Dim piece As Variant
     Dim cellValue As Variant
 
-    For Each chunk In coreRange.UnionsOf(emptyResults)
-        chunk.Calculate
+    For Each piece In coreRange.UnionsOf(WithWholeArrays(emptyResults))
+        piece.Calculate
+    Next piece
 
-        For Each area In chunk.Areas
+    For Each piece In emptyResults
 
-            For Each cellValue In coreRange.RawValuesOf(area)
+        For Each cellValue In coreRange.RawValuesOf(piece)
 
-                If IsError(cellValue) Then
-                    AnyChanges = countErrors
-                ElseIf cellValue <> "" Then
-                    AnyChanges = True
+            If IsError(cellValue) Then
+                AnyChanges = countErrors
+            ElseIf cellValue <> "" Then
+                AnyChanges = True
+            End If
+
+            If AnyChanges Then Exit Function
+        Next cellValue
+
+    Next piece
+
+End Function
+
+' The same cells, with every array formula they touch whole and once: Calculate raises for a part.
+Private Function WithWholeArrays(ByVal pieces As Collection) As Collection
+
+    Dim piece As Variant
+    Dim cell As Range
+    Dim seen As Object
+
+    Set WithWholeArrays = New Collection
+    Set seen = CreateObject("Scripting.Dictionary")
+
+    For Each piece In pieces
+
+        ' Null when only some cells are in an array
+        If piece.HasArray = False Then
+            WithWholeArrays.Add piece
+        Else
+
+            For Each cell In piece.Cells
+
+                If Not cell.HasArray Then
+                    WithWholeArrays.Add cell
+                ElseIf Not seen.Exists(cell.CurrentArray.Address) Then
+                    seen.Add cell.CurrentArray.Address, True
+                    WithWholeArrays.Add cell.CurrentArray
                 End If
 
-                If AnyChanges Then Exit Function
-            Next cellValue
+            Next cell
 
-        Next area
+        End If
 
-    Next chunk
+    Next piece
 
 End Function
 
@@ -460,14 +496,21 @@ End Function
 ' Turns off the settings that a run needs off and returns them as they were, for PutBack.
 Private Function QuietSettings() As Variant
 
-    Dim calculationMode As Variant
+    Dim calculationMode As Long
     Dim savedBooks As Collection
     Dim book As Workbook
 
-    ' stays Empty when no workbook is open: then reading the mode raises
+    ' with no workbook open Excel has no mode: reading it raises or gives a number that is none
     On Error Resume Next
     calculationMode = Application.Calculation
     On Error GoTo 0
+
+    Select Case calculationMode
+        Case xlCalculationAutomatic, xlCalculationManual, xlCalculationSemiautomatic
+
+        Case Else
+            calculationMode = xlCalculationAutomatic
+    End Select
 
     Set savedBooks = New Collection
 
@@ -500,7 +543,7 @@ Private Sub PutBack(ByVal settings As Variant)
         .CalculationInterruptKey = settings(4)
 
         ' last: an error here must not skip the others
-        If Not IsEmpty(settings(0)) Then .Calculation = settings(0)
+        .Calculation = settings(0)
     End With
 
     ' calculating, and going back to Automatic, mark the user's workbooks as changed
