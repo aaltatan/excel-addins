@@ -1,8 +1,16 @@
 import hashlib
 import re
+import threading
 import zipfile
 
 MANUAL, AUTOMATIC = -4135, -4105
+ESC_KEY = 1
+STALE = ("The file has formulas without up-to-date results, and its macros are off. "
+         "Open it in Excel, save it, and try again.")
+NOT_A_WORKBOOK = "This is not a real Excel workbook: open it in Excel, save it as .xlsx, and try again."
+
+# what openpyxl and XlsxWriter write
+OTHER_PROGRAM = b'<calcPr calcId="124519" fullCalcOnLoad="1"/>'
 RENAME = ("Rename column", "A", "New", "", "", "", "", "")
 NO_RESULT = ("Failed", 0, 0, 0)
 
@@ -32,6 +40,41 @@ def make(t, name, rows, change=None, file_format=51, **options):
     return path
 
 
+def edited(t, made, calc=None, stored=None):
+    """A copy of a file with another calcPr element, and with stored in place of every formula's result."""
+    path = t.tmp / f"edited {made.name}"
+
+    with zipfile.ZipFile(made) as source, zipfile.ZipFile(path, "w") as target:
+        for name in source.namelist():
+            data = source.read(name)
+
+            if name == "xl/workbook.xml" and calc is not None:
+                data = re.sub(rb"<calcPr[^>]*/>", calc, data)
+
+            if name.startswith("xl/worksheets/sheet") and stored is not None:
+                data = re.sub(rb"(</f>)<v>[^<]*</v>", rb"\1" + stored, data)
+
+            target.writestr(name, data)
+
+    return path
+
+
+def add_function(sheet):
+    code = sheet.Parent.VBProject.VBComponents.Add(1).CodeModule
+    code.AddFromString("Function MyF(x)\r\n    MyF = x * 5\r\nEnd Function\r\n")
+
+
+def both_modes(t, check):
+    """check(mode) in Automatic and in Manual mode."""
+    try:
+        for mode in (AUTOMATIC, MANUAL):
+            t.app.Calculation = mode
+            check(mode)
+
+    finally:
+        t.app.Calculation = AUTOMATIC
+
+
 def run_file(t, path, recipe, output):
     """RunFile, called from VBA: Excel takes no array holding an array from outside."""
     shim = t.app.Workbooks.Add()
@@ -57,6 +100,8 @@ def run(t, path, *steps, sheet="", header_row=1, output="out.xlsx"):
     before = digest(path)
     files = {file.name for file in t.tmp.iterdir()}
     books = t.app.Workbooks.Count
+    t.app.CalculationInterruptKey = ESC_KEY
+    calculation = t.app.Calculation
 
     got = run_file(t, path, (sheet, header_row, steps or (RENAME,)), t.tmp / output)
 
@@ -66,6 +111,10 @@ def run(t, path, *steps, sheet="", header_row=1, output="out.xlsx"):
     t.same(t.app.Workbooks.Count, books, f"{path.name}: open workbooks")
     t.same(t.app.CutCopyMode, False, f"{path.name}: copy mode")
     t.same(got[0], path.name, f"{path.name}: name")
+    t.same(t.app.CalculationInterruptKey, ESC_KEY, f"{path.name}: interrupt key")
+
+    if books:
+        t.same(t.app.Calculation, calculation, f"{path.name}: calculation mode")
 
     return got
 
@@ -108,24 +157,158 @@ def formulas(t):
            [["New", "B", "C"], ["2", "4", ""], ["3", "6", "#N/A"]], "cells")
 
 
+def stored_values(t):
+    """Results that Excel stored are copied, not calculated again: macros are off and linked files closed."""
+    other = make(t, "other.xlsx", [[77]])
+
+    def change(sheet):
+        add_function(sheet)
+        sheet.Range("B2").Formula = "=MyF(A2)"
+        sheet.Range("C2").Formula = "=IFERROR(MyF(A2),0)"
+        sheet.Range("D2").Formula = "=SUM(C2,5)"
+
+    def with_today(sheet):
+        change(sheet)
+        sheet.Range("E2").Formula = "=TODAY()-TODAY()+3"
+
+    def indirect(sheet):
+        # a real "" is no missing result
+        sheet.Range("C2").Formula = '=IF(A2=2,"","x")'
+
+        book = t.app.Workbooks.Open(str(other))
+        sheet.Range("B2").Formula = f"""=INDIRECT("'[other.xlsx]"&"{book.Worksheets(1).Name}'!A1")"""
+        book.Close(False)
+
+    rows = [["A", "B", "C", "D", "E"], [2, None, None, None, None]]
+    vba = make(t, "vba.xlsm", rows, change, 52)
+
+    for path, expected in (
+        (vba, [2, 10, 10, 15, None]),
+        (make(t, "today.xlsm", rows, with_today, 52), [2, 10, 10, 15, 3]),
+        (edited(t, vba, b'<calcPr calcId="145621"/>'), [2, 10, 10, 15, None]),
+        (make(t, "indirect.xlsx", rows, indirect), [2, 77, "", None, None]),
+    ):
+
+        def check(mode):
+            t.same(run(t, path), ok(path, 1, 1), f"{path.name} {mode}")
+            t.same(saved(t, "A2:E2"), [expected], f"{path.name} {mode}")
+
+        both_modes(t, check)
+
+
 def not_calculated(t):
-    """A file from another program holds formulas without results, which Excel in manual mode leaves empty."""
-    made = make(t, "made.xlsx", [["A", "B"], [2, None]], lambda sheet: setattr(sheet.Range("B2"), "Formula", "=A2*2"))
-    path = t.tmp / "a.xlsx"
+    """Files from other programs hold formulas without results, or with 0 in their place."""
 
-    with zipfile.ZipFile(made) as source, zipfile.ZipFile(path, "w") as target:
-        for name in source.namelist():
-            target.writestr(name, re.sub(rb"(</f>)<v>[^<]*</v>", rb"\1", source.read(name)))
+    def change(sheet):
+        # against the order of the sheets
+        other = sheet.Parent.Worksheets.Add()
+        sheet.Move(other)
+        other.Range("A1").Formula = f"='{sheet.Name}'!A2*2"
+        sheet.Range("B2").Formula = f"='{other.Name}'!A1"
 
-    t.app.Calculation = MANUAL
+    made = make(t, "a.xlsx", [["A", "B"], [2, None]], change)
+
+    for calc, stored in ((None, b""), (OTHER_PROGRAM, b""), (OTHER_PROGRAM, b"<v>0</v>"), (b"", b"<v>0</v>")):
+        path = edited(t, made, calc, stored)
+
+        def check(mode):
+            t.same(run(t, path), ok(path, 1, 1), f"{calc} {stored} {mode}")
+            t.same(saved(t, "A2:B2"), [[2, 4]], f"{calc} {stored} {mode}")
+
+        both_modes(t, check)
+
+
+def not_calculated_vba(t):
+    def change(sheet):
+        add_function(sheet)
+        sheet.Range("B2").Formula = "=MyF(A2)"
+
+    made = make(t, "a.xlsm", [["A", "B"], [2, None]], change, 52)
+
+    for calc, stored in ((OTHER_PROGRAM, None), (None, b"")):
+        path = edited(t, made, calc, stored)
+        both_modes(t, lambda mode: fails(t, path, STALE))
+
+    # nothing to calculate
+    path = edited(t, make(t, "plain.xlsm", [["A"], [2]], add_function, 52), OTHER_PROGRAM)
+    t.same(run(t, path), ok(path, 1, 1), "no formulas")
+
+
+def new_error(t):
+    def change(sheet):
+        book = t.app.Workbooks.Open(str(other))
+        sheet.Range("B2").Formula = f"""=INDIRECT("'[other.xlsx]"&"{book.Worksheets(1).Name}'!A1")"""
+        book.Close(False)
+
+    other = make(t, "other.xlsx", [[77]])
+    path = edited(t, make(t, "a.xlsx", [["A", "B"], [2, None]], change), OTHER_PROGRAM)
+
+    both_modes(t, lambda mode: fails(t, path, "A formula gives an error when calculated here (cell B2)."))
+
+
+def user_pending(t):
+    """The state of Excel's calculation covers the user's workbooks too: theirs stays pending for good here."""
+    mine = t.ws.Parent
+    mine.ForceFullCalculation = True
+    t.ws.Range("A1").Formula = "=B1+NOW()"
+    path = edited(t, make(t, "a.xlsx", [["A", "B"], [2, None]],
+                          lambda sheet: setattr(sheet.Range("B2"), "Formula", "=A2*2")), OTHER_PROGRAM, b"<v>0</v>")
+
+    def check(mode):
+        for is_saved in (True, False):
+            t.ws.Range("B1").Value = 5
+            mine.Saved = is_saved
+            t.same(t.app.CalculationState != 0, True, "pending")
+
+            t.same(run(t, path), ok(path, 1, 1), f"result {mode}")
+            t.same(mine.Saved, is_saved, f"saved {mode}")
+            t.same(saved(t, "B2:C2"), [[4, None]], f"cells {mode}")
+
+    both_modes(t, check)
+
+
+def not_a_workbook(t):
+    page = t.tmp / "page.xls"
+    page.write_text("<html><table><tr><td>A</td></tr><tr><td>007</td></tr><tr><td>1-2</td></tr></table></html>")
+    text = t.tmp / "text.xls"
+    text.write_text("A\tB\n007\t1-2\n")
+
+    for path in (page, text):
+        fails(t, path, NOT_A_WORKBOOK)
+        t.same(tuple(t.run("CopyOfSheet", str(path), "")), (NOT_A_WORKBOOK, None), f"copy of {path.name}")
+
+
+def kept_unfinished(t):
+    """Another program (a virus scanner, a sync client) holds the new file, so it cannot be renamed or deleted."""
+    path = make(t, "a.xlsx", [["A"], ["x"]])
+    held = []
+    is_done = threading.Event()
+
+    def hold():
+        while not held and not is_done.is_set():
+            for file in t.tmp.glob("rad*.xlsx"):
+                try:
+                    held.append(file.open("rb"))
+
+                except OSError:
+                    pass
+
+    holder = threading.Thread(target=hold)
+    holder.start()
 
     try:
-        t.same(run(t, path), ok(path, 1, 1), "result")
-        t.same(saved(t, "B2:B3"), [[4], [None]], "cells")
-        t.same(t.app.Calculation, MANUAL, "calculation")
+        got = run_file(t, path, ("", 1, (RENAME,)), t.tmp / "out.xlsx")
+        left = [file.name for file in t.tmp.glob("rad*.xlsx")]
 
     finally:
-        t.app.Calculation = AUTOMATIC
+        is_done.set()
+        holder.join()
+
+        for file in held:
+            file.close()
+
+    t.same((got[1], len(left)), ("Failed", 1), f"result {got}")
+    t.same([name for name in left if name not in got[5]], [], f"named in {got[5]!r}")
 
 
 def filtered(t):
@@ -175,6 +358,16 @@ def protected(t):
 
     t.same(run(t, path), ok(path, 2, 2), "no filter")
     t.same(saved(t, "A1:B3"), [["New", "B"], *rows[1:]], "no filter")
+
+    def hide_formula(sheet):
+        sheet.Range("B3").Formula = "=1+1"
+        sheet.Range("B3").FormulaHidden = True
+        lock(sheet)
+
+    path = make(t, "hidden.xlsx", rows, hide_formula)
+
+    t.same(run(t, path), ok(path, 2, 2), "hidden formula")
+    t.same(saved(t, "A1:B3"), [["New", "B"], *rows[1:]], "hidden formula")
 
     fails(t, make(t, "filter.xlsx", rows, filter_and_lock), "The sheet is protected, so its filter")
 
@@ -360,8 +553,9 @@ def dates_1904(t):
 
 
 def old_formats(t):
-    for name, file_format in (("a.xls", 56), ("a.xlsb", 50)):
-        path = make(t, name, [["A", "B"], ["007", 1.5]], file_format=file_format)
+    for name, file_format in (("a.xls", 56), ("old.xls", 39), ("a.xlsb", 50)):
+        path = make(t, name, [["A", "B"], ["007", None]],
+                    lambda sheet: setattr(sheet.Range("B2"), "Formula", "=3/2"), file_format)
 
         t.same(run(t, path), ok(path, 1, 1), name)
         t.same(saved(t, "A1:B2"), [["New", "B"], ["007", 1.5]], name)
@@ -382,7 +576,13 @@ def copy_of_sheet(t):
 # "file/" names are taken in recipe.py
 CASES = {
     "run/formulas": formulas,
+    "run/stored values": stored_values,
     "run/not calculated": not_calculated,
+    "run/not calculated vba": not_calculated_vba,
+    "run/new error": new_error,
+    "run/user pending": user_pending,
+    "run/not a workbook": not_a_workbook,
+    "run/kept unfinished": kept_unfinished,
     "run/filtered": filtered,
     "run/protected": protected,
     "run/formats": formats,

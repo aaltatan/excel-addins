@@ -30,6 +30,8 @@ Private Const STEP_TITLES As String = "Tool|Column|New column|Option 1|Option 2|
 Private Const CLEAN_ACTIONS As String = "spaces|trim|digits|numbers|zeros|hidden"
 Private Const REMOVE_KINDS As String = "digits|letters|symbols|spaces|harakat"
 Private Const DATE_PARTS As String = "YMDWKQ"
+Private Const NOT_A_WORKBOOK As String = "This is not a real Excel workbook: open it in Excel, " & _
+                                         "save it as .xlsx, and try again."
 Private Const NOT_A_RECIPE As String = "This file is not a recipe."
 
 ' Saves a new recipe file; an existing file is left alone.
@@ -207,6 +209,12 @@ Public Function OpenUntrusted(ByVal filePath As String, ByRef book As Workbook) 
                                           WriteResPassword:="?", IgnoreReadOnlyRecommended:=True, _
                                           Notify:=False, AddToMru:=False)
 
+    If Not IsWorkbookFormat(book.FileFormat) Then
+        OpenUntrusted = NOT_A_WORKBOOK
+        book.Close SaveChanges:=False
+        Set book = Nothing
+    End If
+
 Restore:
     On Error Resume Next
 
@@ -221,6 +229,23 @@ Failed:
     OpenUntrusted = "The file could not be opened: " & Err.Description
 
     Resume Restore
+
+End Function
+
+' False for text, HTML and the like under a workbook's file name: Excel has already read 007 as 7
+' and 1-2 as a date.
+Private Function IsWorkbookFormat(ByVal fileFormat As XlFileFormat) As Boolean
+
+    Select Case fileFormat
+        Case xlOpenXMLWorkbook, xlOpenXMLWorkbookMacroEnabled, xlOpenXMLStrictWorkbook, xlExcel12, _
+             xlOpenXMLTemplate, xlOpenXMLTemplateMacroEnabled
+            IsWorkbookFormat = True
+
+        ' .xls, from the newest to Excel 2
+        Case xlExcel8, xlWorkbookNormal, xlTemplate8, xlExcel9795, xlExcel7, xlExcel4Workbook, xlExcel4, _
+             xlExcel3, xlExcel2, xlExcel2FarEast
+            IsWorkbookFormat = True
+    End Select
 
 End Function
 

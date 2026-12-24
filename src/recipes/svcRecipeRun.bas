@@ -19,6 +19,9 @@ Private Const OPTION1 As Long = 4
 Private Const OPTION2 As Long = 5
 Private Const OPTION3 As Long = 6
 
+' The id in the files of openpyxl and XlsxWriter, which do not calculate. No Excel file has it.
+Private Const OTHER_PROGRAM_VERSION As Long = 124519
+
 Private Const NO_ROWS As String = "The sheet holds no rows under its header."
 
 ' Runs a recipe (LoadRecipe's result) on one file and saves what it leaves as a new .xlsx.
@@ -93,7 +96,14 @@ Done:
 
     If Not book Is Nothing Then book.Close SaveChanges:=False
 
-    If unfinished <> "" Then files.DeleteFile unfinished
+    If unfinished <> "" Then
+        files.DeleteFile unfinished
+
+        If files.FileExists(unfinished) Then
+            message = message & " An unfinished file was left, delete it: " & unfinished
+        End If
+
+    End If
 
     PutBack before
 
@@ -117,29 +127,32 @@ End Function
 Public Function CopyOfSheet(ByVal filePath As String, ByVal sheetName As String) As Variant
 
     Dim before As Variant
-    Dim source As Workbook
+    Dim original As Workbook
     Dim book As Workbook
     Dim message As String
+    Dim wasPending As Boolean
 
     On Error GoTo Failed
 
     before = QuietSettings()
 
     ' made before the file is opened: with no workbook open Excel has no calculation mode to set.
-    ' In manual mode, formulas saved without results (by other programs) would come out empty.
+    ' Manual, because results stored in the file may not come out again: its macros are off and
+    ' the workbooks it refers to are closed.
     Set book = Application.Workbooks.Add(xlWBATWorksheet)
-    Application.Calculation = xlCalculationAutomatic
+    Application.Calculation = xlCalculationManual
+    wasPending = (Application.CalculationState <> xlDone)
 
-    message = svcRecipe.OpenUntrusted(filePath, source)
+    message = svcRecipe.OpenUntrusted(filePath, original)
 
-    If message = "" Then message = CopySheet(source, sheetName, book.Worksheets(1))
+    If message = "" Then message = CopySheet(original, sheetName, book.Worksheets(1), wasPending)
 
 Done:
     On Error Resume Next
 
     Application.CutCopyMode = False
 
-    If Not source Is Nothing Then source.Close SaveChanges:=False
+    If Not original Is Nothing Then original.Close SaveChanges:=False
 
     If message <> "" Then
         book.Close SaveChanges:=False
@@ -159,14 +172,15 @@ Failed:
 End Function
 
 ' "" or why the sheet was not copied whole.
-Private Function CopySheet(ByVal source As Workbook, ByVal sheetName As String, ByVal target As Worksheet) As String
+Private Function CopySheet(ByVal original As Workbook, ByVal sheetName As String, ByVal target As Worksheet, _
+                           ByVal wasPending As Boolean) As String
 
     Dim sheet As Worksheet
 
     If sheetName = "" Then
-        Set sheet = source.Worksheets(1)
+        Set sheet = original.Worksheets(1)
     Else
-        Set sheet = svcRecipe.SheetNamed(source, sheetName)
+        Set sheet = svcRecipe.SheetNamed(original, sheetName)
     End If
 
     If sheet Is Nothing Then
@@ -180,15 +194,193 @@ Private Function CopySheet(ByVal source As Workbook, ByVal sheetName As String, 
     If CopySheet <> "" Then Exit Function
 
     ' the same serial number is another day in the other date system
-    target.Parent.Date1904 = source.Date1904
+    target.Parent.Date1904 = original.Date1904
     target.Name = sheet.Name
+
+    ' the stored results are copied first: looking for missing ones may calculate others
+    CopySheet = CopyCells(sheet, target)
+
+    If CopySheet <> "" Or Not NeedsCalculation(sheet) Then Exit Function
+
+    CopySheet = Calculate(sheet, target, wasPending)
+
+    If CopySheet = "" Then CopySheet = CopyCells(sheet, target)
+
+End Function
+
+Private Function CopyCells(ByVal sheet As Worksheet, ByVal target As Worksheet) As String
 
     sheet.UsedRange.Copy
     target.Range(sheet.UsedRange.Address).PasteSpecial xlPasteValuesAndNumberFormats
 
     If Application.WorksheetFunction.CountA(sheet.Cells) <> Application.WorksheetFunction.CountA(target.Cells) Then
-        CopySheet = "Some cells of the sheet were not copied."
+        CopyCells = "Some cells of the sheet were not copied."
     End If
+
+End Function
+
+' True when the file was saved without the results of the sheet's formulas.
+Private Function NeedsCalculation(ByVal sheet As Worksheet) As Boolean
+
+    Dim version As Long
+
+    ' Null when only some cells hold formulas
+    If sheet.UsedRange.HasFormula = False Then Exit Function
+
+    version = sheet.Parent.CalculationVersion
+
+    ' shortcut: zeros stored for later calculation under a normal Excel version pass as results, read
+    ' fullCalcOnLoad from the file's XML when a program that writes them so turns up.
+    ' CalculationState does not tell: it is pending for any file with TODAY() or from an older Excel.
+    If version = 0 Or version = OTHER_PROGRAM_VERSION Then
+        NeedsCalculation = True
+    Else
+        NeedsCalculation = HasMissingResult(sheet)
+    End If
+
+End Function
+
+' "" or why the results cannot be had here. stored holds the results as they were in the file.
+' wasPending: Excel had something to calculate before the file was opened.
+Private Function Calculate(ByVal sheet As Worksheet, ByVal stored As Worksheet, ByVal wasPending As Boolean) As String
+
+    Dim used As Range
+    Dim oldValues As Variant
+    Dim newValues As Variant
+    Dim rowIndex As Long
+    Dim columnIndex As Long
+
+    If sheet.Parent.HasVBProject Then
+        Calculate = "The file has formulas without up-to-date results, and its macros are off. " & _
+                    "Open it in Excel, save it, and try again."
+
+        Exit Function
+    End If
+
+    Application.Calculate
+
+    ' the state is one for all open workbooks. What was pending before may stay so (a workbook that
+    ' forces full calculation does); with the interrupt key off, Calculate has still run to its end.
+    If Application.CalculationState <> xlDone And Not wasPending Then
+        Calculate = "The formulas of the file could not be calculated. Open it in Excel, save it, and try again."
+
+        Exit Function
+    End If
+
+    Set used = sheet.UsedRange
+    newValues = coreRange.RawValuesOf(used)
+    oldValues = coreRange.RawValuesOf(stored.Range(used.Address))
+
+    For rowIndex = 1 To UBound(newValues, 1)
+
+        For columnIndex = 1 To UBound(newValues, 2)
+
+            If IsError(newValues(rowIndex, columnIndex)) And Not IsError(oldValues(rowIndex, columnIndex)) Then
+                Calculate = "A formula gives an error when calculated here (cell " & _
+                            used.Cells(rowIndex, columnIndex).Address(False, False) & "). " & _
+                            "Open the file in Excel, save it, and try again."
+
+                Exit Function
+            End If
+
+        Next columnIndex
+
+    Next rowIndex
+
+End Function
+
+' True when a formula of the sheet was stored without a result. Excel gives such a cell as "",
+' like a formula whose result is "", so those cells alone are calculated: a real "" stays "".
+' The other sheets are asked too, as a formula that only refers to a missing result stays "".
+Private Function HasMissingResult(ByVal sheet As Worksheet) As Boolean
+
+    Dim other As Worksheet
+
+    If EmptyResultsOf(sheet).Count = 0 Then Exit Function
+
+    For Each other In sheet.Parent.Worksheets
+
+        If AnyChanges(EmptyResultsOf(other)) Then
+            HasMissingResult = True
+
+            Exit Function
+        End If
+
+    Next other
+
+End Function
+
+Private Function AnyChanges(ByVal emptyResults As Collection) As Boolean
+
+    Dim chunk As Variant
+    Dim area As Range
+    Dim cellValue As Variant
+
+    For Each chunk In coreRange.UnionsOf(emptyResults)
+        chunk.Calculate
+
+        For Each area In chunk.Areas
+
+            For Each cellValue In coreRange.RawValuesOf(area)
+
+                If IsError(cellValue) Then
+                    AnyChanges = True
+                ElseIf cellValue <> "" Then
+                    AnyChanges = True
+                End If
+
+                If AnyChanges Then Exit Function
+            Next cellValue
+
+        Next area
+
+    Next chunk
+
+End Function
+
+' The formula cells that show "", as runs down their columns. Asks HasFormula, because Formula
+' raises for hidden formulas on a protected sheet.
+Private Function EmptyResultsOf(ByVal sheet As Worksheet) As Collection
+
+    Dim column As Range
+    Dim cellValues As Variant
+    Dim rowIndex As Long
+    Dim runStart As Long
+    Dim isEmptyResult As Boolean
+
+    Set EmptyResultsOf = New Collection
+
+    For Each column In sheet.UsedRange.Columns
+
+        ' Null when only some cells hold formulas
+        If IsNull(column.HasFormula) Or column.HasFormula Then
+            cellValues = coreRange.RawValuesOf(column)
+            runStart = 0
+
+            For rowIndex = 1 To UBound(cellValues, 1) + 1
+                isEmptyResult = False
+
+                If rowIndex <= UBound(cellValues, 1) Then
+
+                    If VarType(cellValues(rowIndex, 1)) = vbString Then
+
+                        If cellValues(rowIndex, 1) = "" Then isEmptyResult = column.Cells(rowIndex, 1).HasFormula
+                    End If
+
+                End If
+
+                If isEmptyResult And runStart = 0 Then
+                    runStart = rowIndex
+                ElseIf Not isEmptyResult And runStart > 0 Then
+                    EmptyResultsOf.Add column.Cells(runStart, 1).Resize(rowIndex - runStart, 1)
+                    runStart = 0
+                End If
+
+            Next rowIndex
+
+        End If
+
+    Next column
 
 End Function
 
@@ -226,31 +418,52 @@ End Function
 Private Function QuietSettings() As Variant
 
     Dim calculationMode As Variant
+    Dim savedBooks As Collection
+    Dim book As Workbook
 
     ' stays Empty when no workbook is open: then reading the mode raises
     On Error Resume Next
     calculationMode = Application.Calculation
     On Error GoTo 0
 
+    Set savedBooks = New Collection
+
+    For Each book In Application.Workbooks
+
+        If book.Saved Then savedBooks.Add book
+    Next book
+
     With Application
-        QuietSettings = Array(calculationMode, .EnableEvents, .DisplayAlerts, .ScreenUpdating)
+        QuietSettings = Array(calculationMode, .EnableEvents, .DisplayAlerts, .ScreenUpdating, _
+                              .CalculationInterruptKey, savedBooks)
         .EnableEvents = False
         .DisplayAlerts = False
         .ScreenUpdating = False
+
+        ' by default any key stops a calculation half way
+        .CalculationInterruptKey = xlNoKey
     End With
 
 End Function
 
 Private Sub PutBack(ByVal settings As Variant)
 
+    Dim book As Workbook
+
     With Application
-
-        If Not IsEmpty(settings(0)) Then .Calculation = settings(0)
-
         .EnableEvents = settings(1)
         .DisplayAlerts = settings(2)
         .ScreenUpdating = settings(3)
+        .CalculationInterruptKey = settings(4)
+
+        ' last: an error here must not skip the others
+        If Not IsEmpty(settings(0)) Then .Calculation = settings(0)
     End With
+
+    ' calculating, and going back to Automatic, mark the user's workbooks as changed
+    For Each book In settings(5)
+        book.Saved = True
+    Next book
 
 End Sub
 
