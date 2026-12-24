@@ -1,9 +1,10 @@
 Attribute VB_Name = "svcRecipeRun"
 '==============================================================================
-' svcRecipeRun - runs the steps of a recipe on a sheet.
+' svcRecipeRun - runs the steps of a recipe on a sheet, and a recipe on a file.
 '
 ' The sheet is always a copy: the steps change it in place, and after a message
-' it is half done, so the caller throws it away.
+' it is half done, so the caller throws it away. RunFile opens its file read-only
+' and copies one sheet's values and number formats into a new workbook.
 '
 ' The regex and date tools write right of their column over whatever is there, so
 ' empty columns are inserted for them first.
@@ -19,6 +20,239 @@ Private Const OPTION2 As Long = 5
 Private Const OPTION3 As Long = 6
 
 Private Const NO_ROWS As String = "The sheet holds no rows under its header."
+
+' Runs a recipe (LoadRecipe's result) on one file and saves what it leaves as a new .xlsx.
+' Array(file name, "OK" / "Check" / "Failed", rows before, rows after, failed step, message, lost values)
+Public Function RunFile(ByVal filePath As String, ByVal recipe As Variant, ByVal outputPath As String) As Variant
+
+    Dim files As Object
+    Dim before As Variant
+    Dim copied As Variant
+    Dim result As Variant
+    Dim book As Workbook
+    Dim sheet As Worksheet
+    Dim fileName As String
+    Dim unfinished As String
+    Dim message As String
+    Dim headerRow As Long
+    Dim rowsBefore As Long
+    Dim rowsAfter As Long
+    Dim failedStep As Long
+    Dim lostCount As Long
+
+    On Error GoTo Failed
+
+    before = QuietSettings()
+    Set files = CreateObject("Scripting.FileSystemObject")
+    fileName = files.GetFileName(filePath)
+    message = recipe(0)
+
+    If message = "" And LCase$(Right$(outputPath, 5)) <> ".xlsx" Then
+        message = "An output file name must end in .xlsx."
+    End If
+
+    If message = "" And files.FileExists(outputPath) Then
+        message = "The output file already exists: nothing was saved."
+    End If
+
+    If message <> "" Then GoTo Done
+
+    headerRow = recipe(2)
+    copied = CopyOfSheet(filePath, recipe(1))
+    message = copied(0)
+
+    If message <> "" Then GoTo Done
+
+    Set book = copied(1)
+    Set sheet = book.Worksheets(1)
+    rowsBefore = LastRowOf(sheet, headerRow) - headerRow
+
+    result = RunSteps(sheet, headerRow, recipe(3))
+    message = result(0)
+    failedStep = result(1)
+    lostCount = result(2)
+
+    If message <> "" Then GoTo Done
+
+    rowsAfter = LastRowOf(sheet, headerRow) - headerRow
+
+    ' SaveAs would overwrite a file that appeared since the check, and may stop half way;
+    ' MoveFile refuses an existing file
+    unfinished = files.BuildPath(files.GetParentFolderName(outputPath), _
+                                 files.GetTempName & " " & files.GetFileName(outputPath))
+
+    ' without Local, VBA saves the Currency style's format in its American form
+    book.SaveAs unfinished, FileFormat:=xlOpenXMLWorkbook, Local:=True
+    book.Close SaveChanges:=False
+    Set book = Nothing
+    files.MoveFile unfinished, outputPath
+    unfinished = ""
+
+Done:
+    On Error Resume Next
+
+    If Not book Is Nothing Then book.Close SaveChanges:=False
+
+    If unfinished <> "" Then files.DeleteFile unfinished
+
+    PutBack before
+
+    If message <> "" Then
+        RunFile = Array(fileName, "Failed", rowsBefore, 0, failedStep, message, lostCount)
+    Else
+        RunFile = Array(fileName, IIf(lostCount > 0, "Check", "OK"), rowsBefore, rowsAfter, 0, "", lostCount)
+    End If
+
+    Exit Function
+
+Failed:
+    message = "The file was not finished: " & Err.Description
+
+    Resume Done
+
+End Function
+
+' Array(message, workbook): a new unsaved workbook with the sheet's values and number formats,
+' in the same cells. An empty sheet name means the first worksheet.
+Public Function CopyOfSheet(ByVal filePath As String, ByVal sheetName As String) As Variant
+
+    Dim before As Variant
+    Dim source As Workbook
+    Dim book As Workbook
+    Dim message As String
+
+    On Error GoTo Failed
+
+    before = QuietSettings()
+
+    ' made before the file is opened: with no workbook open Excel has no calculation mode to set.
+    ' In manual mode, formulas saved without results (by other programs) would come out empty.
+    Set book = Application.Workbooks.Add(xlWBATWorksheet)
+    Application.Calculation = xlCalculationAutomatic
+
+    message = svcRecipe.OpenUntrusted(filePath, source)
+
+    If message = "" Then message = CopySheet(source, sheetName, book.Worksheets(1))
+
+Done:
+    On Error Resume Next
+
+    Application.CutCopyMode = False
+
+    If Not source Is Nothing Then source.Close SaveChanges:=False
+
+    If message <> "" Then
+        book.Close SaveChanges:=False
+        Set book = Nothing
+    End If
+
+    PutBack before
+    CopyOfSheet = Array(message, book)
+
+    Exit Function
+
+Failed:
+    message = "The sheet could not be copied: " & Err.Description
+
+    Resume Done
+
+End Function
+
+' "" or why the sheet was not copied whole.
+Private Function CopySheet(ByVal source As Workbook, ByVal sheetName As String, ByVal target As Worksheet) As String
+
+    Dim sheet As Worksheet
+
+    If sheetName = "" Then
+        Set sheet = source.Worksheets(1)
+    Else
+        Set sheet = svcRecipe.SheetNamed(source, sheetName)
+    End If
+
+    If sheet Is Nothing Then
+        CopySheet = "The file has no sheet named """ & sheetName & """."
+
+        Exit Function
+    End If
+
+    CopySheet = ClearFilters(sheet)
+
+    If CopySheet <> "" Then Exit Function
+
+    ' the same serial number is another day in the other date system
+    target.Parent.Date1904 = source.Date1904
+    target.Name = sheet.Name
+
+    sheet.UsedRange.Copy
+    target.Range(sheet.UsedRange.Address).PasteSpecial xlPasteValuesAndNumberFormats
+
+    If Application.WorksheetFunction.CountA(sheet.Cells) <> Application.WorksheetFunction.CountA(target.Cells) Then
+        CopySheet = "Some cells of the sheet were not copied."
+    End If
+
+End Function
+
+' Copy takes only the rows a filter shows. Rows hidden by hand are copied.
+Private Function ClearFilters(ByVal sheet As Worksheet) As String
+
+    Dim table As ListObject
+
+    On Error GoTo Failed
+
+    For Each table In sheet.ListObjects
+
+        If Not table.AutoFilter Is Nothing Then
+
+            If table.AutoFilter.FilterMode Then table.AutoFilter.ShowAllData
+        End If
+
+    Next table
+
+    If sheet.FilterMode Then sheet.ShowAllData
+
+    Exit Function
+
+Failed:
+
+    If sheet.ProtectContents Then
+        ClearFilters = "The sheet is protected, so its filter could not be cleared."
+    Else
+        ClearFilters = "The filter could not be cleared: " & Err.Description
+    End If
+
+End Function
+
+' Turns off the settings that a run needs off and returns them as they were, for PutBack.
+Private Function QuietSettings() As Variant
+
+    Dim calculationMode As Variant
+
+    ' stays Empty when no workbook is open: then reading the mode raises
+    On Error Resume Next
+    calculationMode = Application.Calculation
+    On Error GoTo 0
+
+    With Application
+        QuietSettings = Array(calculationMode, .EnableEvents, .DisplayAlerts, .ScreenUpdating)
+        .EnableEvents = False
+        .DisplayAlerts = False
+        .ScreenUpdating = False
+    End With
+
+End Function
+
+Private Sub PutBack(ByVal settings As Variant)
+
+    With Application
+
+        If Not IsEmpty(settings(0)) Then .Calculation = settings(0)
+
+        .EnableEvents = settings(1)
+        .DisplayAlerts = settings(2)
+        .ScreenUpdating = settings(3)
+    End With
+
+End Sub
 
 ' Runs on the sheet itself (always a copy). Array(message, failed step or 0, lost values)
 Public Function RunSteps(ByVal sheet As Worksheet, ByVal headerRow As Long, ByVal steps As Variant) As Variant

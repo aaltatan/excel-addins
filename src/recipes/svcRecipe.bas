@@ -364,7 +364,8 @@ Private Function ReadRecipe(ByVal book As Workbook, ByRef sheetName As String, B
 
 End Function
 
-Private Function SheetNamed(ByVal book As Workbook, ByVal sheetName As String) As Worksheet
+' The worksheet of that name, in any case; Nothing when there is none.
+Public Function SheetNamed(ByVal book As Workbook, ByVal sheetName As String) As Worksheet
 
     Dim sheet As Worksheet
 
