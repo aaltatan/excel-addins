@@ -89,11 +89,23 @@ def one_row_one_column(t):
     t.same((message, [float(r[1]) for r in kept]), ("", [5.0]), "result")
 
 
-def first_area_only(t):
+SEVERAL_AREAS = "Choose one block of cells, not several."
+
+
+def several_areas(t):
     t.put("A1", [HEADER, row(1), row(2), row(3)])
     areas = t.app.Union(t.ws.Range("A1:F2"), t.ws.Range("A4:F4"))
 
-    t.same([r[0] for r in t.run("svcReconcileInput.ReadTable", areas, AMOUNT)[1]], [2], "rows")
+    t.same(t.run("svcReconcileInput.ReadTable", areas, AMOUNT), (SEVERAL_AREAS, None, None, 0), "result")
+
+
+def blank_header(t):
+    t.put("A2", [row(100), row(200), row(300)])
+
+    for address in ("A1:F4", "A1:F20"):
+        message, kept, _, _ = t.run("svcReconcileInput.ReadTable", t.ws.Range(address), AMOUNT)
+
+        t.same((message, [(r[0], float(r[1])) for r in kept]), ("", [(2, 100), (3, 200), (4, 300)]), address)
 
 
 def unread_dates(t):
@@ -397,6 +409,36 @@ def totals_past_15_digits(t):
     t.same(report.Worksheets("Summary").Range("E5").NumberFormat, "#,##0.00##", "format")
 
 
+def blank_headers(t):
+    """Two tables of 100, 200 and 300 whose header cells are blank, with nothing above them."""
+    for address in ("A2", "H2"):
+        t.put(address, [row(100), row(200), row(300)])
+
+    return t.ws.Range("A1:F4"), t.ws.Range("H1:M4")
+
+
+def totals_under_a_blank_header(t):
+    range_a, range_b = blank_headers(t)
+    message = t.run("svcReconcileReport.ReconcileRanges", range_a, AMOUNT, range_b, AMOUNT, SETTINGS)
+
+    t.same(message, "", "message")
+    t.same(rows_of(t.app.ActiveWorkbook, "Summary")[4], ["Total", 3, 3, 600, 600], "totals")
+
+
+def totals_of_whole_columns(t):
+    # the used range starts at row 5, and a header that is a number is no amount
+    for address in ("A5", "H5"):
+        t.put(address, [[2024, *HEADER[1:]], row(100), row(200)])
+
+    message = t.run(
+        "svcReconcileReport.ReconcileRanges", t.ws.Range("A:F"), AMOUNT, t.ws.Range("H:M"), AMOUNT, SETTINGS
+    )
+
+    t.same(message, "", "message")
+    t.same(rows_of(t.app.ActiveWorkbook, "Summary")[4], ["Total", 2, 2, 300, 300], "totals")
+    t.same([r[3] for r in rows_of(t.app.ActiveWorkbook, "Matched")[1:]], [6, 6, 7, 7], "source rows")
+
+
 def refuses(t):
     good, bad = fill(t, [row(1)], [])
     books = t.app.Workbooks.Count
@@ -406,6 +448,11 @@ def refuses(t):
 
     t.same(message(good, bad), "Table B: The table holds no rows under its header.", "B")
     t.same(message(bad, good), "Table A: The table holds no rows under its header.", "A")
+
+    several = t.app.Union(good, t.ws.Range("A4:F4"))
+
+    t.same(message(several, good), f"Table A: {SEVERAL_AREAS}", "A, several areas")
+    t.same(message(good, several), f"Table B: {SEVERAL_AREAS}", "B, several areas")
     t.same(message(good, good, ["abc", *SETTINGS[1:]]), "Type mismatch", "settings")
     t.same(t.app.Workbooks.Count, books, "workbooks")
 
@@ -504,6 +551,19 @@ def failures(t):
         t.same(t.app.Workbooks.Count, books + 1, "finished, workbooks")
 
 
+def wrong_header_row(t):
+    """The total finds the rows by itself: it notices a reader that takes the first used row as the header."""
+    ranges = blank_headers(t)
+
+    with changed_copy(t) as probe:
+        t.same(probe(*ranges)[0], "", "unchanged")
+        t.same(
+            probe(*ranges, change=("svcReconcileInput", "firstRow = source.Row", "firstRow = sheet.UsedRange.Row"))[0],
+            "Side A: the report adds up to 500, the source cells to 600. No report was made.",
+            "changed",
+        )
+
+
 CASES = {
     "read/debit credit": debit_credit,
     "read/skipped": skipped_rows,
@@ -512,7 +572,8 @@ CASES = {
     "read/below the top": below_the_top,
     "read/no rows": no_rows,
     "read/one row, one column": one_row_one_column,
-    "read/first area only": first_area_only,
+    "read/several areas": several_areas,
+    "read/blank header": blank_header,
     "read/unread dates": unread_dates,
     "read/currency cells": currency_cells,
     "read/dates of 1904": dates_of_1904,
@@ -530,6 +591,9 @@ CASES = {
     "report/totals": totals,
     "report/totals of debit and credit": totals_debit_credit,
     "report/totals past 15 digits": totals_past_15_digits,
+    "report/totals under a blank header": totals_under_a_blank_header,
+    "report/totals of whole columns": totals_of_whole_columns,
     "report/refuses": refuses,
     "report/failures": failures,
+    "report/wrong header row": wrong_header_row,
 }

@@ -12,7 +12,8 @@ Private Const LARGEST_AMOUNT As Double = 400000000000000#
 Private Const DAY_AFTER_LAST As Double = 2958466
 Private Const DAYS_TO_1904 As Long = 1462
 
-' source:  its first area is read, inside the used range; the first row holds the headers
+' source:  one block of cells, read down to the last used row. Its first row holds the headers,
+'          blank or not; in whole columns, the first used row
 ' columns: 0-based (0..5) = amount, debit, credit, date, reference, description, counted
 '          in source; 0 = not given. Debit and credit are read when amount is 0
 ' result:  Array(message, rows (n, 5), skipped (k, 3), rows whose date could not be read)
@@ -21,7 +22,10 @@ Private Const DAYS_TO_1904 As Long = 1462
 '          Both are Empty when they have no rows. A blank row is in neither
 Public Function ReadTable(ByVal source As Range, ByVal columns As Variant) As Variant
 
+    Dim sheet As Worksheet
     Dim block As Range
+    Dim firstRow As Long
+    Dim lastRow As Long
     Dim given As Variant
     Dim columnValues(0 To 4) As Variant
     Dim rowValues(0 To 4) As Variant
@@ -40,6 +44,12 @@ Public Function ReadTable(ByVal source As Range, ByVal columns As Variant) As Va
 
     On Error GoTo Failed
 
+    If source.Areas.Count > 1 Then
+        ReadTable = Array("Choose one block of cells, not several.", Empty, Empty, 0)
+
+        Exit Function
+    End If
+
     Set tableRows = New Collection
     Set skippedRows = New Collection
 
@@ -49,20 +59,29 @@ Public Function ReadTable(ByVal source As Range, ByVal columns As Variant) As Va
         given = Array(columns(1), columns(2), columns(3), columns(4), columns(5))
     End If
 
-    If source.Worksheet.Parent.Date1904 Then firstDay = DAYS_TO_1904
+    Set sheet = source.Worksheet
 
-    Set block = Application.Intersect(source.Areas(1), source.Worksheet.UsedRange.EntireRow)
+    If sheet.Parent.Date1904 Then firstDay = DAYS_TO_1904
 
-    If Not block Is Nothing Then
-        rowCount = block.Rows.Count
-
-        For place = 0 To 4
-
-            If given(place) > 0 Then columnValues(place) = coreRange.RawValuesOf(block.Columns(given(place)))
-
-        Next place
-
+    If source.Rows.Count = sheet.Rows.Count Then
+        firstRow = sheet.UsedRange.Row
+    Else
+        firstRow = source.Row
     End If
+
+    lastRow = sheet.UsedRange.Row + sheet.UsedRange.Rows.Count - 1
+
+    ' a range under the used one keeps its header row alone
+    If lastRow < firstRow Then lastRow = firstRow
+
+    Set block = Application.Intersect(source, sheet.Rows(firstRow & ":" & lastRow))
+    rowCount = block.Rows.Count
+
+    For place = 0 To 4
+
+        If given(place) > 0 Then columnValues(place) = coreRange.RawValuesOf(block.Columns(given(place)))
+
+    Next place
 
     For rowIndex = 2 To rowCount
         hasContent = False

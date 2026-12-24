@@ -133,14 +133,17 @@ Private Function MakeReport(ByVal rangeA As Range, ByVal columnsA As Variant, By
 
 End Function
 
-' The total of the results against the source cells, read again. In Currency, since a Double
-' would lose the last digits of a large one. The skipped rows have no amount.
+' The total of the results against every number in the source columns, except in the skipped
+' rows and the header cell. It finds the rows by itself, so that a wrong first or last row in
+' ReadTable makes the totals differ. In Currency, since a Double would lose the last digits
+' of a large total.
 Private Function TotalError(ByVal side As String, ByVal reportTotal As Currency, ByVal source As Range, _
                             ByVal columns As Variant, ByVal skipped As Variant) As String
 
     Dim skippedRows As Object
-    Dim block As Range
+    Dim amountCells As Range
     Dim cellValues As Variant
+    Dim headerRow As Long
     Dim place As Long
     Dim rowIndex As Long
     Dim sourceTotal As Currency
@@ -151,18 +154,27 @@ Private Function TotalError(ByVal side As String, ByVal reportTotal As Currency,
         skippedRows(CLng(skipped(rowIndex, 1))) = True
     Next rowIndex
 
-    Set block = Application.Intersect(source.Areas(1), source.Worksheet.UsedRange.EntireRow)
+    headerRow = source.Row
+
+    If source.Rows.Count = source.Worksheet.Rows.Count Then headerRow = source.Worksheet.UsedRange.Row
+
+    ' left out like a skipped row
+    skippedRows(headerRow) = True
 
     For place = IIf(columns(0) > 0, 0, 1) To IIf(columns(0) > 0, 0, 2)
 
-        If columns(place) > 0 Then
-            cellValues = coreRange.RawValuesOf(block.Columns(columns(place)))
+        Set amountCells = Nothing
 
-            For rowIndex = 2 To UBound(cellValues, 1)
+        If columns(place) > 0 Then Set amountCells = coreRange.UsedCells(source.Columns(columns(place)))
+
+        If Not amountCells Is Nothing Then
+            cellValues = coreRange.RawValuesOf(amountCells)
+
+            For rowIndex = 1 To UBound(cellValues, 1)
 
                 If VarType(cellValues(rowIndex, 1)) = vbDouble Then
 
-                    If Not skippedRows.Exists(block.Row + rowIndex - 1) Then
+                    If Not skippedRows.Exists(amountCells.Row + rowIndex - 1) Then
                         sourceTotal = sourceTotal + IIf(place = 2, -1, 1) * CCur(cellValues(rowIndex, 1))
                     End If
 
