@@ -1,12 +1,13 @@
 Attribute VB_Name = "svcReconcileDecisions"
 '==============================================================================
 ' svcReconcileDecisions - applies what the user typed in the Accept column of a
-' report. The report can be edited by hand, so it is checked first; the new state
-' is worked out and checked in memory, and what was written is read and checked
-' again. If anything fails, the old contents are put back.
+' report. The report can be edited by hand, so it is checked first, and the new
+' state is worked out and checked in memory.
 '
 ' Rows are only added under Matched and Unmatched and deleted from Suggested, so
-' that the user's own fills and notes stay beside their rows.
+' that the user's own fills and notes stay beside their rows. The delete is one
+' call and the last step: if it fails nothing was deleted, and what was added
+' before it can be cleared again.
 '==============================================================================
 Option Explicit
 Option Private Module
@@ -20,7 +21,6 @@ Private Const IN_UNMATCHED As Long = 4
 Private Const FIGURE_CELLS As String = "B2:E5"
 Private Const RULE_BY_USER As String = "Accepted by user"
 Private Const UNCHANGED As String = " Nothing was changed."
-Private Const MOST_NAMED As Long = 10
 
 Private Type CategorySheet
     sheet As Worksheet
@@ -54,8 +54,8 @@ Private Type ReportState
     writing As Boolean
     addedMatched As Range
     addedUnmatched As Range
-    oldFormulas As Variant          ' of Suggested
-    deletedRuns As Collection       ' Array(first row, last row), from the bottom up
+
+    filtersCleared As Boolean
 End Type
 
 Public Function IsReport(ByVal book As Workbook) As Boolean
@@ -115,13 +115,10 @@ Failed:
 Restore:
     On Error GoTo NotRestored
 
-    If state.writing Then
-        PutBack state
-        message = message & " The report is as it was."
+    If state.writing Then PutBack state
 
-    Else
-        message = message & UNCHANGED
-    End If
+    message = message & IIf(state.writing, " The report is as it was", " Nothing was changed") & _
+              IIf(state.filtersCleared, ", but its filters were cleared.", ".")
 
     GoTo CleanUp
 
@@ -140,6 +137,7 @@ Private Function Decide(ByVal report As Workbook, ByRef state As ReportState) As
     Dim acceptedRows As Object
     Dim message As String
     Dim figures As Variant
+    Dim moved As Range
 
     message = ReadReport(report, state)
 
@@ -169,7 +167,12 @@ Private Function Decide(ByVal report As Workbook, ByRef state As ReportState) As
     End If
 
     If message = "" Then
-        WriteState report, state, figures
+        Set moved = MovedRows(state)
+        message = TableError(moved)
+    End If
+
+    If message = "" Then
+        WriteState state, figures, moved
     Else
         Decide = message & UNCHANGED
     End If
@@ -635,10 +638,7 @@ Private Function ConflictError(ByRef state As ReportState, ByVal accepted As Obj
                                ByVal acceptedRows As Object) As String
 
     Dim conflicts As Object
-    Dim names As String
-    Dim id As Variant
     Dim rowIndex As Long
-    Dim named As Long
 
     Set conflicts = CreateObject("Scripting.Dictionary")
 
@@ -675,16 +675,8 @@ Private Function ConflictError(ByRef state As ReportState, ByVal accepted As Obj
 
     Next rowIndex
 
-    For Each id In conflicts.Keys
-        named = named + 1
-
-        If named <= MOST_NAMED Then names = names & IIf(names = "", "", ", ") & id
-    Next id
-
-    If named > MOST_NAMED Then names = names & " and " & named - MOST_NAMED & " more"
-
-    ConflictError = "These accepted suggestions share a row: " & names & ". Their rows are highlighted: " & _
-                    "leave Yes on one of those that share a row."
+    ConflictError = "These accepted suggestions share a row: " & Join(conflicts.Keys, ", ") & _
+                    ". Their rows are highlighted: leave Yes on one of those that share a row."
 
 End Function
 
@@ -771,26 +763,93 @@ End Sub
 
 ' ---------------------------------------------------------------- writing
 
-Private Sub WriteState(ByVal report As Workbook, ByRef state As ReportState, ByVal figures As Variant)
+' The rows that leave Suggested, as one range.
+Private Function MovedRows(ByRef state As ReportState) As Range
 
-    Dim written As ReportState
-    Dim writtenFigures As Variant
-    Dim message As String
-    Dim category As Long
+    Dim isMoved() As Boolean
+    Dim runs() As String
+    Dim runCount As Long
+    Dim lastRow As Long
     Dim rowIndex As Long
-    Dim columnIndex As Long
 
-    With state.sheets(IN_SUGGESTED)
-        state.oldFormulas = .sheet.Range("A1").Resize(UBound(.cellValues, 1), UBound(.cellValues, 2)).Formula
-    End With
+    ReDim isMoved(1 To state.sheets(IN_SUGGESTED).lastRow)
+    ReDim runs(1 To state.sheets(IN_SUGGESTED).lastRow)
 
-    Set state.deletedRuns = New Collection
+    For rowIndex = 1 To state.rowCount
+
+        If state.rows(rowIndex).origin = IN_SUGGESTED And state.rows(rowIndex).category <> IN_SUGGESTED Then
+            isMoved(state.rows(rowIndex).sheetRow) = True
+        End If
+
+    Next rowIndex
+
+    ' row 1 holds the headers and never moves, so a run always ends above it
+    For rowIndex = UBound(isMoved) To 2 Step -1
+
+        If isMoved(rowIndex) Then
+
+            If lastRow = 0 Then lastRow = rowIndex
+
+            If Not isMoved(rowIndex - 1) Then
+                runCount = runCount + 1
+                runs(runCount) = rowIndex & ":" & lastRow
+                lastRow = 0
+            End If
+
+        End If
+
+    Next rowIndex
+
+    Set MovedRows = JoinedRuns(state.sheets(IN_SUGGESTED).sheet, runs, 1, runCount)
+
+End Function
+
+' Joined by halves: one by one, 5,000 runs take 42 s instead of 0.1 s.
+Private Function JoinedRuns(ByVal sheet As Worksheet, ByRef runs() As String, ByVal first As Long, _
+                            ByVal last As Long) As Range
+
+    Dim middle As Long
+
+    If first = last Then
+        Set JoinedRuns = sheet.Rows(runs(first))
+
+        Exit Function
+    End If
+
+    middle = (first + last) \ 2
+
+    Set JoinedRuns = Application.Union(JoinedRuns(sheet, runs, first, middle), _
+                                       JoinedRuns(sheet, runs, middle + 1, last))
+
+End Function
+
+' Excel refuses to delete several blocks of rows at once when one of them touches a table.
+Private Function TableError(ByVal moved As Range) As String
+
+    Dim table As ListObject
+
+    If moved.Areas.Count = 1 Then Exit Function
+
+    For Each table In moved.Worksheet.ListObjects
+
+        If Not Application.Intersect(moved, table.Range) Is Nothing Then
+            TableError = "Suggested holds an Excel table. Turn it into a range (Table Design, Convert to Range), " & _
+                         "then apply again."
+        End If
+
+    Next table
+
+End Function
+
+Private Sub WriteState(ByRef state As ReportState, ByVal figures As Variant, ByVal moved As Range)
+
+    Dim category As Long
 
     ' a block written over filtered rows lands on the wrong ones
-    ClearFilters state.summarySheet
+    ClearFilters state.summarySheet, state.filtersCleared
 
     For category = IN_MATCHED To IN_UNMATCHED
-        ClearFilters state.sheets(category).sheet
+        ClearFilters state.sheets(category).sheet, state.filtersCleared
     Next category
 
     state.writing = True
@@ -800,35 +859,16 @@ Private Sub WriteState(ByVal report As Workbook, ByRef state As ReportState, ByV
 
     state.summarySheet.Range(FIGURE_CELLS).Value2 = figures
 
-    DeleteMovedRows state, state.deletedRuns
+    moved.EntireRow.Delete
 
-    message = ReadReport(report, written)
+    ' all is done: a highlight that cannot be cleared must not start PutBack
+    On Error Resume Next
 
-    If message = "" Then message = StateError(written, writtenFigures)
-
-    If message = "" Then
-
-        For rowIndex = 1 To 4
-
-            For columnIndex = 1 To 4
-
-                If writtenFigures(rowIndex, columnIndex) <> figures(rowIndex, columnIndex) Then
-                    message = "the rows were not written as they should be."
-                End If
-
-            Next columnIndex
-
-        Next rowIndex
-
-    End If
-
-    If message <> "" Then Err.Raise vbObjectError + 513, , message
-
-    ClearHighlight written.sheets(IN_SUGGESTED)
+    ClearHighlight state.sheets(IN_SUGGESTED)
 
 End Sub
 
-Private Sub ClearFilters(ByVal sheet As Worksheet)
+Private Sub ClearFilters(ByVal sheet As Worksheet, ByRef cleared As Boolean)
 
     Dim table As ListObject
 
@@ -836,7 +876,11 @@ Private Sub ClearFilters(ByVal sheet As Worksheet)
 
         If Not table.AutoFilter Is Nothing Then
 
-            If table.AutoFilter.FilterMode Then table.AutoFilter.ShowAllData
+            If table.AutoFilter.FilterMode Then
+                table.AutoFilter.ShowAllData
+                cleared = True
+            End If
+
         End If
 
     Next table
@@ -844,11 +888,22 @@ Private Sub ClearFilters(ByVal sheet As Worksheet)
     ' the sheet's own ShowAllData fails when only the header row is filtered
     If sheet.AutoFilterMode Then
 
-        If sheet.AutoFilter.FilterMode Then sheet.AutoFilter.ShowAllData
+        If sheet.AutoFilter.FilterMode Then
+            sheet.AutoFilter.ShowAllData
+            cleared = True
+        End If
+
     End If
 
-    ' an advanced filter
-    If sheet.FilterMode Then sheet.ShowAllData
+    ' an advanced filter. FilterMode also stays True, with nothing left to clear, after a
+    ' filtered table was turned into a range: ShowAllData then fails
+    If sheet.FilterMode Then
+        On Error Resume Next
+
+        sheet.ShowAllData
+
+        If Err.Number = 0 Then cleared = True
+    End If
 
 End Sub
 
@@ -960,124 +1015,13 @@ Private Sub WidenColumns(ByVal added As Range)
 
 End Sub
 
-' Run by run and from the bottom up: Excel refuses several areas at once in a table.
-Private Sub DeleteMovedRows(ByRef state As ReportState, ByVal deletedRuns As Collection)
-
-    Dim suggestedSheet As Worksheet
-    Dim moved() As Boolean
-    Dim rowIndex As Long
-    Dim firstRow As Long
-    Dim lastRow As Long
-
-    Set suggestedSheet = state.sheets(IN_SUGGESTED).sheet
-
-    ReDim moved(1 To state.sheets(IN_SUGGESTED).lastRow)
-
-    For rowIndex = 1 To state.rowCount
-
-        If state.rows(rowIndex).origin = IN_SUGGESTED And state.rows(rowIndex).category <> IN_SUGGESTED Then
-            moved(state.rows(rowIndex).sheetRow) = True
-        End If
-
-    Next rowIndex
-
-    ' row 1 holds the headers and never moves, so a run always ends above it
-    For firstRow = UBound(moved) To 2 Step -1
-
-        If moved(firstRow) Then
-
-            If lastRow = 0 Then lastRow = firstRow
-
-            If Not moved(firstRow - 1) Then
-                suggestedSheet.Rows(firstRow & ":" & lastRow).Delete
-                deletedRuns.Add Array(firstRow, lastRow)
-                lastRow = 0
-            End If
-
-        End If
-
-    Next firstRow
-
-End Sub
-
-' Undoes WriteState as far as it went. The deleted rows come back with their contents, not
-' with their fills.
+' Undoes WriteState, whose last step, the delete, fails as a whole.
 Private Sub PutBack(ByRef state As ReportState)
-
-    Dim suggestedSheet As Worksheet
-    Dim place As Long
-    Dim run As Variant
 
     If Not state.addedMatched Is Nothing Then state.addedMatched.Value2 = Empty
 
     If Not state.addedUnmatched Is Nothing Then state.addedUnmatched.Value2 = Empty
 
     state.summarySheet.Range(FIGURE_CELLS).Value2 = state.oldFigures
-
-    Set suggestedSheet = state.sheets(IN_SUGGESTED).sheet
-
-    ' an insert would paste copied cells
-    Application.CutCopyMode = False
-
-    ' the last run deleted is the topmost, so each one finds its old place
-    For place = state.deletedRuns.Count To 1 Step -1
-        run = state.deletedRuns(place)
-
-        suggestedSheet.Rows(run(0) & ":" & run(1)).Insert CopyOrigin:=xlFormatFromRightOrBelow
-
-        RewriteRows state, run(0), run(1)
-    Next place
-
-End Sub
-
-Private Sub RewriteRows(ByRef state As ReportState, ByVal firstRow As Long, ByVal lastRow As Long)
-
-    Dim block As Range
-    Dim cellValues() As Variant
-    Dim formulaMask() As Boolean
-    Dim changed() As Boolean
-    Dim oldFormula As String
-    Dim rowIndex As Long
-    Dim columnIndex As Long
-    Dim columnCount As Long
-    Dim isTextColumn As Boolean
-
-    columnCount = UBound(state.oldFormulas, 2)
-
-    Set block = state.sheets(IN_SUGGESTED).sheet.Cells(firstRow, 1).Resize(lastRow - firstRow + 1, columnCount)
-
-    ReDim cellValues(1 To lastRow - firstRow + 1, 1 To columnCount)
-    ReDim formulaMask(1 To lastRow - firstRow + 1, 1 To columnCount)
-    ReDim changed(1 To lastRow - firstRow + 1, 1 To columnCount)
-
-    For columnIndex = 1 To columnCount
-
-        If columnIndex <= UBound(state.sheets(IN_SUGGESTED).headers) + 1 Then
-            svcReconcileReport.FormatColumn block.Columns(columnIndex), _
-                                            state.sheets(IN_SUGGESTED).headers(columnIndex - 1)
-        End If
-
-        isTextColumn = (block.Cells(1, columnIndex).NumberFormat = "@")
-
-        For rowIndex = 1 To lastRow - firstRow + 1
-            cellValues(rowIndex, columnIndex) = _
-                state.sheets(IN_SUGGESTED).cellValues(firstRow + rowIndex - 1, columnIndex)
-            oldFormula = state.oldFormulas(firstRow + rowIndex - 1, columnIndex)
-            changed(rowIndex, columnIndex) = True
-
-            If isTextColumn Then
-                cellValues(rowIndex, columnIndex) = svcReconcileReport.KeptText(cellValues(rowIndex, columnIndex))
-
-            ' a text that begins with "=" is its own formula text
-            ElseIf Left$(oldFormula, 1) = "=" And Not IsText(cellValues(rowIndex, columnIndex), oldFormula) Then
-                cellValues(rowIndex, columnIndex) = oldFormula
-                formulaMask(rowIndex, columnIndex) = True
-            End If
-
-        Next rowIndex
-
-    Next columnIndex
-
-    coreRange.WriteCells block, cellValues, changed, formulaMask
 
 End Sub

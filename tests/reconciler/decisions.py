@@ -1,3 +1,4 @@
+import math
 import runpy
 from pathlib import Path
 
@@ -35,6 +36,48 @@ def accept(report, number, text="Yes", place=0):
 
 def decide(t, report, expected="", label="message"):
     t.same(t.run("svcReconcileDecisions.ApplyDecisions", report), expected, label)
+
+    if expected == "":
+        every_row_once(t, report, label)
+
+
+def every_row_once(t, report, label):
+    """Every row of the two source tables is in one place, with its amount, and Summary counts it there."""
+    source = {
+        (side, number): amount
+        for side, column in (("A", 0), ("B", 7))
+        for number, amount in enumerate([cells[column] for cells in t.ws.Range("A1:H60").Value2], 1)
+        if isinstance(amount, float) and amount
+    }
+    found = []
+
+    for name, summary in zip(SHEETS[1:4], rows_of(report, "Summary")[1:4]):
+        cells = rows_of(report, name)
+        side = cells[0].index("Side")
+        held = [((r[side], r[side + 1]), r[side + 3]) for r in cells[1:] if r[side] is not None]
+
+        # a row in several suggestions counts once
+        held = list(dict(held).items()) if name == "Suggested" else held
+        found += held
+
+        for column, letter in enumerate("AB", 1):
+            amounts = [amount for key, amount in held if key[0] == letter]
+
+            t.same(summary[column], len(amounts), f"{label}: {name}, rows of {letter}")
+            t.same(math.isclose(summary[column + 2], math.fsum(amounts), rel_tol=1e-14, abs_tol=0.00005), True,
+                   f"{label}: {name}, total of {letter}")
+
+    t.same(sorted(key for key, _ in found), sorted(source), f"{label}: every source row once")
+    t.same([key for key, amount in found if abs(amount - source.get(key, 0)) > 0.0001], [], f"{label}: amounts")
+
+    totals = rows_of(report, "Summary")[4]
+
+    for column, letter in enumerate("AB", 1):
+        amounts = [amount for key, amount in source.items() if key[0] == letter]
+
+        t.same(totals[column], len(amounts), f"{label}: all rows of {letter}")
+        t.same(math.isclose(totals[column + 2], math.fsum(amounts), rel_tol=1e-14, abs_tol=0.00005), True,
+               f"{label}: whole total of {letter}")
 
 
 def contents(report):
@@ -101,6 +144,26 @@ def rivals(t):
     accept(report, 1)
     decide(t, report)
     rivals_applied(t, report)
+
+    # both sheets were only as wide as their headers
+    shown = [report.Worksheets(name).Range(address).Text for name, address in
+             (("Matched", "E2"), ("Matched", "F2"), ("Unmatched", "C2"), ("Unmatched", "D2"))]
+    t.same([text for text in shown if "#" in text], [], "wide enough")
+
+
+def dropped_together(t):
+    """B 4 is only in the numbers 2 and 3, and both go when 1 is accepted."""
+    report = reconcile(t, [row(10)], [row(5), row(5), row(5)])
+
+    t.same(places(report, "Suggested", (1, 3, 4)),
+           [(1, "A", 2), (1, "B", 2), (1, "B", 3), (2, "A", 2), (2, "B", 2), (2, "B", 4), (3, "A", 2), (3, "B", 3),
+            (3, "B", 4)], "before")
+
+    accept(report, 1)
+    decide(t, report)
+
+    t.same(places(report, "Unmatched", (0, 1)), [("B", 4)], "unmatched")
+    t.same(len(rows_of(report, "Suggested")), 1, "suggested")
 
 
 def rival_keeps_others(t):
@@ -230,22 +293,45 @@ def filtered_targets(t):
     t.same(places(report, "Unmatched", (0, 1, 3)), [("A", 4, 5), ("B", 4, 100), ("B", 5, 9)], "unmatched")
 
 
+def advanced_filter(t):
+    report = rivals_report(t)
+    sheet = report.Worksheets("Suggested")
+    accept(report, 1)
+    sheet.Range("N1:N2").Value = [["Side"], ["B"]]
+    sheet.Range("A1:K5").AdvancedFilter(1, sheet.Range("N1:N2"))
+
+    t.same((sheet.FilterMode, sheet.Rows(2).Hidden), (True, True), "filtered")
+
+    decide(t, report)
+    t.same((sheet.FilterMode, sheet.UsedRange.EntireRow.Hidden), (False, False), "hidden")
+
+
 def tables(t):
-    """The user made tables of the sheets, and filtered one."""
+    """The user made tables of the sheets, and filtered one. Excel deletes only one block of rows over a table."""
     report = two_pairs(t)
     accept(report, 2)
+
+    sort(report.Worksheets("Suggested").Range("A1:K5"), "D")
 
     for name, address in (("Matched", "A1:J3"), ("Suggested", "A1:K5")):
         report.Worksheets(name).ListObjects.Add(1, report.Worksheets(name).Range(address), None, 1)
 
     report.Worksheets("Suggested").ListObjects(1).Range.AutoFilter(4, "A")
+    before = contents(report)
+    decide(t, report, "Suggested holds an Excel table. Turn it into a range (Table Design, Convert to Range), then apply "
+                      f"again. {UNCHANGED}", "table")
+    t.same(contents(report), before, "table, contents")
+    t.same(report.Worksheets("Suggested").Rows(4).Hidden, True, "table, still filtered")
+
+    report.Worksheets("Suggested").ListObjects(1).Unlist()
     decide(t, report)
 
     t.same(places(report, "Matched", (0, 2, 3)), [(1, "A", 4), (1, "B", 4), (2, "A", 2), (2, "B", 2)], "matched")
     t.same(places(report, "Suggested", (1, 3, 4)), [(3, "A", 3), (3, "B", 3)], "suggested")
     t.same(report.Worksheets("Suggested").UsedRange.EntireRow.Hidden, False, "hidden")
 
-    # the table loses its last rows
+    # one block of rows is no trouble, also when the table is left empty
+    report.Worksheets("Suggested").ListObjects.Add(1, report.Worksheets("Suggested").Range("A1:K3"), None, 1)
     accept(report, 3)
     decide(t, report, label="the rest")
     t.same(rows_of(report, "Summary")[1], ["Matched", 3, 3, 45, 45], "the rest, summary")
@@ -449,6 +535,34 @@ def opposite(t):
     t.same(places(report, "Matched", (2, 5, 8)), [("A", 100, -0.01), ("B", -40.01, -0.01), ("B", -60, -0.01)], "matched")
 
 
+def array_formula(t):
+    """An array formula of the user over a row that goes and one that stays: Excel refuses to delete the row."""
+    report = reconcile(t, [row(n, None) for n in (7, 8, 9)], [row(n, None) for n in (7, 8, 9)])
+    sheet = report.Worksheets("Suggested")
+
+    t.same([r[1] for r in rows_of(report, "Suggested")[1:]], [1, 1, 2, 2, 3, 3], "rows")
+
+    sheet.Range("N4").Formula = "=G6+G7"
+    sheet.Range("O3:O4").FormulaArray = "=G3:G4*2"
+    sheet.Range("P2").Formula = "=SUM(G2:G7)"
+    report.Worksheets("Skipped").Range("H1").Formula = "=SUM(Suggested!G6:G7)"
+    accept(report, 1)
+    accept(report, 3)
+    before = contents(report)
+    failed = "The decisions could not be applied: You can't change part of an array. The report is as it was"
+
+    decide(t, report, f"{failed}.")
+    t.same(contents(report), before, "contents")
+
+    sheet.Range("A1:K7").AutoFilter(4, "A")
+    decide(t, report, f"{failed}, but its filters were cleared.", "filtered")
+    t.same(contents(report), before, "filtered, contents")
+    t.same(sheet.Range("O3").CurrentArray.Address, "$O$3:$O$4", "array")
+
+    sheet.Range("O3:O4").ClearContents()
+    decide(t, report, label="without the array")
+
+
 PROBE = """
 Public Function Probe(ByVal report As Workbook) As Variant
 
@@ -488,28 +602,20 @@ def failures(t):
 
     before = contents(report)
     wrote = "state.summarySheet.Range(FIGURE_CELLS).Value2 = figures"
-    deleting = 'suggestedSheet.Rows(firstRow & ":" & lastRow).Delete'
+    deleting = "moved.EntireRow.Delete"
     state = (2, False, True, MANUAL)
 
-    def halfway(line):
-        return f'If deletedRuns.Count = 1 Then Err.Raise 5, , "halfway" Else {line}'
-
     with changed_copy(t, PROBE, ()) as probe:
-        for label, message, old, new in (
-            ("Summary not written", "halfway", wrote, 'Err.Raise 5, , "halfway"'),
-            ("rows deleted halfway", "halfway", deleting, halfway(deleting)),
-            ("rows not all written", "Matched: number 2 has rows of one side only.",
-             "added.Value2 = cellValues", "added.Rows(1).Value2 = cellValues"),
-        ):
+        for label, line in (("Summary not written", wrote), ("rows not deleted", deleting)):
             t.same(
-                probe(report, change=("svcReconcileDecisions", old, new)),
-                (f"The decisions could not be applied: {message} The report is as it was.".replace("way T", "way. T"),
-                 *state),
+                probe(report, change=("svcReconcileDecisions", line, 'Err.Raise 5, , "halfway"')),
+                ("The decisions could not be applied: halfway. The report is as it was.", *state),
                 label,
             )
             t.same(contents(report), before, f"{label}, contents")
 
         t.same(probe(report), ("", *state), "finished")
+        every_row_once(t, report, "finished")
         t.same(places(report, "Suggested", (1, 3, 4, 11, 12)), [(4, "A", 3, "004", 6), (4, "B", 4, "007", 8)], "left")
         t.same(places(report, "Unmatched", (0, 1)), [("B", 3), ("B", 6)], "unmatched")
 
@@ -526,10 +632,12 @@ def failures(t):
 CASES = {
     "accept/moves": moves,
     "accept/rivals": rivals,
+    "accept/dropped together": dropped_together,
     "accept/rival keeps others": rival_keeps_others,
     "accept/conflict": conflict,
     "accept/sorted": sorted_and_filtered,
     "accept/filtered targets": filtered_targets,
+    "accept/advanced filter": advanced_filter,
     "accept/tables": tables,
     "accept/none": none,
     "accept/reopened": reopened,
@@ -541,5 +649,6 @@ CASES = {
     "accept/group member deleted": group_member_deleted,
     "accept/rejected by deleting": rejected_by_deleting,
     "accept/opposite signs": opposite,
+    "accept/array formula": array_formula,
     "accept/failures": failures,
 }

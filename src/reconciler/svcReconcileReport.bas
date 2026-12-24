@@ -475,7 +475,7 @@ Public Function TextOf(ByVal cellValue As Variant) As Variant
 End Function
 
 ' The value as it must be written to a column formatted as Text to stay as it is.
-Public Function KeptText(ByVal cellValue As Variant) As Variant
+Private Function KeptText(ByVal cellValue As Variant) As Variant
 
     KeptText = cellValue
 
@@ -517,7 +517,6 @@ Private Sub WriteSheet(ByVal report As Workbook, ByVal sheetName As String, ByRe
     reportSheet.Name = sheetName
 
     For columnIndex = 1 To UBound(cellValues, 2)
-
         FormatColumn reportSheet.Columns(columnIndex), cellValues(1, columnIndex)
     Next columnIndex
 
