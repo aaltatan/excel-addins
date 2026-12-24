@@ -295,12 +295,18 @@ End Function
 Private Function HasMissingResult(ByVal sheet As Worksheet) As Boolean
 
     Dim other As Worksheet
+    Dim countErrors As Boolean
 
     If EmptyResultsOf(sheet).Count = 0 Then Exit Function
 
+    ' with VBA code an error may only mean that the macros are off, unless no formula has a result
+    countErrors = True
+
+    If sheet.Parent.HasVBProject Then countErrors = Not HasAnyResult(sheet)
+
     For Each other In sheet.Parent.Worksheets
 
-        If AnyChanges(EmptyResultsOf(other)) Then
+        If AnyChanges(EmptyResultsOf(other), countErrors) Then
             HasMissingResult = True
 
             Exit Function
@@ -310,7 +316,44 @@ Private Function HasMissingResult(ByVal sheet As Worksheet) As Boolean
 
 End Function
 
-Private Function AnyChanges(ByVal emptyResults As Collection) As Boolean
+' True when a formula of the sheet shows something other than "".
+Private Function HasAnyResult(ByVal sheet As Worksheet) As Boolean
+
+    Dim column As Range
+    Dim cellValues As Variant
+    Dim rowIndex As Long
+    Dim isFilled As Boolean
+
+    For Each column In sheet.UsedRange.Columns
+
+        ' Null when only some cells hold formulas
+        If IsNull(column.HasFormula) Or column.HasFormula Then
+            cellValues = coreRange.RawValuesOf(column)
+
+            For rowIndex = 1 To UBound(cellValues, 1)
+                isFilled = True
+
+                If Not IsError(cellValues(rowIndex, 1)) Then isFilled = (cellValues(rowIndex, 1) <> "")
+
+                If isFilled Then
+
+                    If column.Cells(rowIndex, 1).HasFormula Then
+                        HasAnyResult = True
+
+                        Exit Function
+                    End If
+
+                End If
+
+            Next rowIndex
+
+        End If
+
+    Next column
+
+End Function
+
+Private Function AnyChanges(ByVal emptyResults As Collection, ByVal countErrors As Boolean) As Boolean
 
     Dim chunk As Variant
     Dim area As Range
@@ -324,7 +367,7 @@ Private Function AnyChanges(ByVal emptyResults As Collection) As Boolean
             For Each cellValue In coreRange.RawValuesOf(area)
 
                 If IsError(cellValue) Then
-                    AnyChanges = True
+                    AnyChanges = countErrors
                 ElseIf cellValue <> "" Then
                     AnyChanges = True
                 End If

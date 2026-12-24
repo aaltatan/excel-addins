@@ -40,8 +40,8 @@ def make(t, name, rows, change=None, file_format=51, **options):
     return path
 
 
-def edited(t, made, calc=None, stored=None):
-    """A copy of a file with another calcPr element, and with stored in place of every formula's result."""
+def edited(t, made, calc=None, stored=None, results=rb"(</f>)<v>[^<]*</v>"):
+    """A copy of a file with another calcPr element, and with stored in place of the formulas' results."""
     path = t.tmp / f"edited {made.name}"
 
     with zipfile.ZipFile(made) as source, zipfile.ZipFile(path, "w") as target:
@@ -52,7 +52,7 @@ def edited(t, made, calc=None, stored=None):
                 data = re.sub(rb"<calcPr[^>]*/>", calc, data)
 
             if name.startswith("xl/worksheets/sheet") and stored is not None:
-                data = re.sub(rb"(</f>)<v>[^<]*</v>", rb"\1" + stored, data)
+                data = re.sub(results, rb"\1" + stored, data)
 
             target.writestr(name, data)
 
@@ -218,16 +218,52 @@ def not_calculated(t):
         both_modes(t, check)
 
 
+def blank_results_vba(t):
+    """With macros off, a "" that turns into an error proves nothing while another formula has its result."""
+
+    def change(sheet):
+        add_function(sheet)
+        sheet.Range("B2").Formula = '=IF(MyF(A2)=10,"","x")'
+        sheet.Range("C2").Formula = "=MyF(A2)"
+
+    path = make(t, "a.xlsm", [["A", "B", "C"], [2, None, None]], change, 52)
+
+    def check(mode):
+        t.same(run(t, path), ok(path, 1, 1), f"result {mode}")
+        t.same(saved(t, "A2:C2"), [[2, "", 10]], f"cells {mode}")
+
+    both_modes(t, check)
+
+
 def not_calculated_vba(t):
     def change(sheet):
         add_function(sheet)
         sheet.Range("B2").Formula = "=MyF(A2)"
 
-    made = make(t, "a.xlsm", [["A", "B"], [2, None]], change, 52)
+    def through_sheet(sheet):
+        other = sheet.Parent.Worksheets.Add()
+        sheet.Move(other)
+        change(other)
+        sheet.Range("B2").Formula = f"='{other.Name}'!B2"
 
-    for calc, stored in ((OTHER_PROGRAM, None), (None, b"")):
-        path = edited(t, made, calc, stored)
+    def one_missing(sheet):
+        change(sheet)
+        sheet.Range("C2").Formula = "=A2*2"
+
+    rows = [["A", "B", "C"], [2, None, None]]
+    made = make(t, "a.xlsm", rows, change, 52)
+    through = make(t, "through.xlsm", rows, through_sheet, 52)
+    one = make(t, "one.xlsm", rows, one_missing, 52)
+
+    for path in (
+        edited(t, through, stored=b""),
+        edited(t, made, stored=b""),
+        edited(t, one, stored=b"", results=rb"(A2\*2</f>)<v>[^<]*</v>"),
+    ):
         both_modes(t, lambda mode: fails(t, path, STALE))
+
+    path = edited(t, made, OTHER_PROGRAM)
+    both_modes(t, lambda mode: fails(t, path, STALE))
 
     # nothing to calculate
     path = edited(t, make(t, "plain.xlsm", [["A"], [2]], add_function, 52), OTHER_PROGRAM)
@@ -578,6 +614,7 @@ CASES = {
     "run/formulas": formulas,
     "run/stored values": stored_values,
     "run/not calculated": not_calculated,
+    "run/blank results vba": blank_results_vba,
     "run/not calculated vba": not_calculated_vba,
     "run/new error": new_error,
     "run/user pending": user_pending,
