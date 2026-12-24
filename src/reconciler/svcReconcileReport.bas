@@ -70,7 +70,13 @@ CleanUp:
 
     Application.EnableEvents = eventsEnabled
     Application.ScreenUpdating = screenUpdating
-    Application.StatusBar = statusText
+    Application.StatusBar = False
+
+    ' once it has been set, Excel's own status bar reads as the text "FALSE", which is not to be written
+    If VarType(statusText) = vbString And CStr(statusText) <> CStr(Application.StatusBar) Then
+        Application.StatusBar = statusText
+    End If
+
     Application.EnableCancelKey = cancelKey
 
     ReconcileRanges = message

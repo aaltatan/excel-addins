@@ -3,11 +3,13 @@
 ' makes the report (svcReconcileReport). The design is in frmReconciler.json.
 '
 ' The choices are kept in the user's registry for next time, the ranges are not. A
-' column comes back only when a header of the same name stands in the new range.
+' column comes back only when a header of the same name stands in the new range. When a
+' range is picked again, the columns chosen on screen are kept in the same way instead.
 ' coreMemory holds numbers but no text, so the header names are saved from here.
 '
 ' The form stays open during a run: it keeps the user out of the sheets while the
-' engine lets Excel breathe (DoEvents), and isRunning keeps its own buttons quiet.
+' engine lets Excel breathe (DoEvents). isRunning then keeps its buttons quiet, except that
+' Cancel, Esc and the close box stop the run.
 '==============================================================================
 Option Explicit
 
@@ -43,19 +45,26 @@ Private Sub UserForm_Initialize()
         ListOf(fieldName, "B").Style = fmStyleDropDownList
     Next fieldName
 
+    ' a long name is cut (the tip has it whole), not wrapped over the workbook's name
+    lblRangeA.WordWrap = False
+    lblRangeB.WordWrap = False
+
     txtAmountTolerance.Value = CStr(coreMemory.SavedNumber("AmountTolerance", 0))
     txtDateTolerance.Value = CStr(coreMemory.SavedNumber("DateTolerance", 3))
     txtLargestGroup.Value = CStr(coreMemory.SavedNumber("LargestGroup", 5))
     optOpposite.Value = (coreMemory.SavedNumber("OppositeSigns", 0) = 1)
 
-    ' Esc closes the form
+    ' Esc closes the form, or stops the run when it reaches the form and not VBA
     btnCancel.Cancel = True
 
 End Sub
 
 Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
 
-    If isRunning Then Cancel = True
+    If isRunning Then
+        svcReconcile.stopRequested = True
+        Cancel = True
+    End If
 
 End Sub
 
@@ -116,13 +125,13 @@ Public Sub btnReconcile_Click()
 
     message = svcReconcileReport.ReconcileRanges(rangeA, ColumnsOf("A"), rangeB, ColumnsOf("B"), SettingsOf())
 
-    isRunning = False
-
     If message = "" Then Set report = ActiveWorkbook
 
     ' hidden, not unloaded, while the message shows: after Unload it would not appear
     Me.Hide
     ShowMessage message
+
+    isRunning = False
     Unload Me
 
     ' closing the form can bring back the window it was opened over
@@ -131,8 +140,8 @@ Public Sub btnReconcile_Click()
     Exit Sub
 
 Failed:
-    isRunning = False
     coreErrors.HandleFailure TITLE
+    isRunning = False
     CloseAfterFailure
 
 End Sub
@@ -184,7 +193,7 @@ Public Function TakeRange(ByVal side As String, ByVal picked As Range) As String
 
     Dim columnNames As Variant
     Dim fieldName As Variant
-    Dim remembered As String
+    Dim wanted As String
     Dim columnIndex As Long
 
     If picked.Areas.Count > 1 Then
@@ -196,18 +205,28 @@ Public Function TakeRange(ByVal side As String, ByVal picked As Range) As String
     columnNames = ColumnNamesOf(picked)
 
     For Each fieldName In Split(FIELD_NAMES, "|")
-        remembered = GetSetting(APP_NAME, SECTION_NAME, side & "." & fieldName, "")
 
         With ListOf(fieldName, side)
+
+            ' empty until the side has its first range
+            If .ListCount = 0 Then
+                wanted = GetSetting(APP_NAME, SECTION_NAME, side & "." & fieldName, "")
+
+                ' a blank header has no name to be remembered by
+                If wanted Like BLANK_HEADER & "*" Then wanted = ""
+
+            ElseIf .ListIndex > 0 Then
+                wanted = .Text
+            Else
+                wanted = ""
+            End If
+
             .List = columnNames
             .ListIndex = 0
 
             For columnIndex = 1 To UBound(columnNames)
 
-                If columnNames(columnIndex) = remembered And Not remembered Like BLANK_HEADER & "*" Then
-                    .ListIndex = columnIndex
-                End If
-
+                If columnNames(columnIndex) = wanted Then .ListIndex = columnIndex
             Next columnIndex
 
         End With
@@ -220,7 +239,12 @@ Public Function TakeRange(ByVal side As String, ByVal picked As Range) As String
         Set rangeB = picked
     End If
 
-    Me.Controls("lblRange" & side).Caption = picked.Worksheet.Name & "!" & picked.Address(False, False)
+    With Me.Controls("lblRange" & side)
+        .Caption = picked.Address(False, False) & " on " & picked.Worksheet.Name & vbCrLf & _
+                   picked.Worksheet.Parent.Name
+        .ControlTipText = .Caption
+    End With
+
 
 End Function
 

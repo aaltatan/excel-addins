@@ -116,6 +116,9 @@ End Function
 """
 
 
+BY_THE_CLOCK = "Private Const PROGRESS_EVERY As Double = 0.2     ' seconds"
+
+
 def esc_stops(t):
     """A key can only be pressed for the whole desktop, so a copy of the add-in raises what Esc does, error 18."""
     path = t.tmp / "Esc.xlam"
@@ -126,7 +129,12 @@ def esc_stops(t):
         copy.VBProject.VBComponents.Add(1).CodeModule.AddFromString(PROBE)
 
         code = copy.VBProject.VBComponents("svcReconcile").CodeModule
-        line = next(n for n in range(1, code.CountOfLines + 1) if code.Lines(n, 1).strip() == "DoEvents")
+        lines = [code.Lines(n, 1).strip() for n in range(1, code.CountOfLines + 1)]
+        line = lines.index("DoEvents") + 1
+
+        # progress at every row, not by the clock
+        code.ReplaceLine(lines.index(BY_THE_CLOCK) + 1, "Private Const PROGRESS_EVERY As Double = -1")
+
         a, b = rows_of(dated(*range(1, 101))), rows_of(dated(*range(1001, 1101)))
 
         def probe(rows):

@@ -13,8 +13,13 @@ REPORT_CALL = (
     'message = svcReconcileReport.ReconcileRanges(rangeA, ColumnsOf("A"), rangeB, ColumnsOf("B"), SettingsOf())'
 )
 
+SECTION = 'Private Const SECTION_NAME As String = "Reconciler"'
+
 # (module, line, what the copy has in its place)
-NO_WINDOWS = [
+CHANGES = [
+    # the user's own choices are never touched, not even when check.py has to end Excel
+    ("frmReconciler", SECTION, SECTION.replace("Reconciler", "ReconcilerTests")),
+    ("coreMemory", SECTION, SECTION.replace("Reconciler", "ReconcilerTests")),
     ("frmReconciler", 'If message <> "" Then MsgBox message, vbInformation, TITLE', 'If message <> "" Then Note message'),
     ("frmReconciler", "Set picked = Application.InputBox(prompt, TITLE, Type:=8)", "Set picked = nextRange"),
     ("frmReconciler", "Me.Show", 'Note "shown"'),
@@ -25,6 +30,7 @@ NO_WINDOWS = [
     ("coreErrors", 'MsgBox toolName & " stopped:" & vbCrLf & errorText & " (" & errorNumber & ")", vbExclamation, toolName',
      'Note "error: " & errorText'),
 ]
+STATUS_LINES = ["Application.StatusBar = False", "Application.StatusBar = statusText"]
 RECORDER = (
     "frmReconciler", REPORT_CALL,
     'message = Recorded(rangeA, ColumnsOf("A"), rangeB, ColumnsOf("B"), SettingsOf())',
@@ -35,12 +41,20 @@ Option Explicit
 
 Public nextRange As Range
 Private answer As Long
+Private stopStage As String
+Private stopByBox As Boolean
+Private clickNext As Boolean
 Private notes As String
 Private handed As Variant
 
 Public Sub Note(ByVal text As String)
 
     notes = notes & IIf(notes = "", "", "|") & text
+
+    If clickNext Then
+        clickNext = False
+        frmReconciler.btnReconcile_Click
+    End If
 
 End Sub
 
@@ -167,21 +181,49 @@ Public Function DecimalSeparator() As String
 
 End Function
 
-Public Function SavedChoices() As Variant
+Public Sub ForgetChoices()
 
-    SavedChoices = GetAllSettings("ExcelAddins", "Reconciler")
-
-End Function
-
-Public Sub SaveChoice(ByVal name As String, ByVal value As String)
-
-    SaveSetting "ExcelAddins", "Reconciler", name, value
+    If Not IsEmpty(GetAllSettings("ExcelAddins", "ReconcilerTests")) Then DeleteSetting "ExcelAddins", "ReconcilerTests"
 
 End Sub
 
-Public Sub ForgetChoices()
+Public Sub ClickAtNextNote()
 
-    If Not IsEmpty(SavedChoices()) Then DeleteSetting "ExcelAddins", "Reconciler"
+    clickNext = True
+
+End Sub
+
+Public Sub StopAt(ByVal stage As String, ByVal byBox As Boolean)
+
+    stopStage = stage
+    stopByBox = byBox
+
+End Sub
+
+' What a click does while the engine lets Excel breathe.
+Public Sub Interrupt(ByVal stage As String)
+
+    If stage <> stopStage Then Exit Sub
+
+    If stopByBox Then
+        Unload frmReconciler
+    Else
+        frmReconciler.Controls("btnCancel").Value = True
+    End If
+
+End Sub
+
+' Excel's own status bar reads "FALSE" once it has been set, just as that text would, so what is written is noted.
+Public Sub WriteBar(ByVal text As Variant)
+
+    Note "bar " & TypeName(text) & " " & UCase$(text)
+    Application.StatusBar = text
+
+End Sub
+
+Public Sub ShowInBar(ByVal text As String)
+
+    Application.StatusBar = text
 
 End Sub
 
@@ -195,23 +237,6 @@ End Function
 
 
 @contextmanager
-def no_saved_choices(run):
-    """The choices of whoever runs the tests are taken away and put back. By Excel itself: it can go on seeing
-    values that were deleted from outside."""
-    saved = run("SavedChoices")
-    run("ForgetChoices")
-
-    try:
-        yield
-
-    finally:
-        run("ForgetChoices")
-
-        for name, value in saved or ():
-            run("SaveChoice", name, value)
-
-
-@contextmanager
 def form(t, *changes):
     """run(procedure, *arguments) of PROBE, in a copy of the add-in that opens no window."""
     path = t.tmp / "Form.xlam"
@@ -219,7 +244,7 @@ def form(t, *changes):
     copy = t.app.Workbooks.Open(str(path))
 
     try:
-        for module, old, new in [*NO_WINDOWS, *changes]:
+        for module, old, new in [*CHANGES, *changes]:
             lines = copy.VBProject.VBComponents(module).CodeModule
             # the VBA editor gives a name one spelling, upper and lower case, in the whole project
             numbers = [
@@ -233,15 +258,22 @@ def form(t, *changes):
         def run(procedure, *arguments):
             return t.app.Run(f"'{copy.Name}'!{procedure}", *arguments)
 
-        with no_saved_choices(run):
-            try:
-                yield run
+        run("ForgetChoices")
 
-            finally:
-                run("CloseForm")
+        try:
+            yield run
+
+        finally:
+            run("CloseForm")
+            run("ForgetChoices")
 
     finally:
         copy.Close(False)
+
+
+def place(t, address):
+    """The label under the button."""
+    return f"{address} on {t.ws.Name}\r\n{t.ws.Parent.Name}"
 
 
 def filled(t, run, rows_a=None, rows_b=None):
@@ -268,7 +300,7 @@ def lists(t):
         t.put("B3", [["Amount", "Date", "amount", None, "=NA()", " Two\nlines "], [1, 2, 3, 4, 5, 6]])
 
         listed("B3:G4", "(none)|Amount (B)|Date|amount (D)|(blank, column E)|Error 2042|Two lines", "headers")
-        t.same(run("CaptionOf", "lblRangeA"), f"{t.ws.Name}!B3:G4", "address")
+        t.same(run("CaptionOf", "lblRangeA"), place(t, "B3:G4"), "address")
         t.same(run("ListedIn", "cboAmountB"), "", "the other side")
 
         listed("C3:C4", "(none)|Date", "one column")
@@ -279,7 +311,7 @@ def lists(t):
         listed("K9:L12", "(none)|(blank, column K)", "outside the used cells")
 
         t.same(run("Take", "A", t.app.Union(t.ws.Range("B3:C4"), t.ws.Range("E3:E4"))), "Choose one block of cells, not several.", "two blocks")
-        t.same(run("CaptionOf", "lblRangeA"), f"{t.ws.Name}!K9:L12", "the range before stays")
+        t.same(run("CaptionOf", "lblRangeA"), place(t, "K9:L12"), "the range before stays")
 
 
 def amount_or_debit_credit(t):
@@ -309,16 +341,55 @@ def picking(t):
         range_a, range_b = fill(t, [row(1)], [row(1)])
 
         run("Pick", "A", range_a)
-        t.same((run("TakeNotes"), run("CaptionOf", "lblRangeA")), ("shown", f"{t.ws.Name}!A1:F2"), "A")
+        t.same((run("TakeNotes"), run("CaptionOf", "lblRangeA")), ("shown", place(t, "A1:F2")), "A")
 
         run("Pick", "B", range_b)
-        t.same((run("TakeNotes"), run("CaptionOf", "lblRangeB")), ("shown", f"{t.ws.Name}!H1:M2"), "B")
+        t.same((run("TakeNotes"), run("CaptionOf", "lblRangeB")), ("shown", place(t, "H1:M2")), "B")
 
         run("Pick", "A")
-        t.same((run("TakeNotes"), run("CaptionOf", "lblRangeA")), ("shown", f"{t.ws.Name}!A1:F2"), "cancel")
+        t.same((run("TakeNotes"), run("CaptionOf", "lblRangeA")), ("shown", place(t, "A1:F2")), "cancel")
 
         run("Pick", "A", t.app.Union(t.ws.Range("A1:B2"), t.ws.Range("D1:D2")))
         t.same(run("TakeNotes"), "Choose one block of cells, not several.|shown", "two blocks")
+
+
+def picking_again(t):
+    with form(t, RECORDER) as run:
+        def chosen():
+            return [run("Chosen", f"cbo{name}A") for name in FIELDS]
+
+        # a first pick takes what is remembered
+        filled(t, run)
+        run("ClickReconcile")
+        t.put("A1", [[*FIELDS, "Net"], [1, 2, 3, DAY, "R", "D", 9], [1, 2, 3, DAY, "R", "D", 9]])
+        run("Take", "A", t.ws.Range("A1:G2"))
+        t.same(chosen(), [1, 0, 0, 4, 5, 6], "first pick")
+
+        run("Choose", "cboAmountA", 7)
+        run("Choose", "cboDebitA", 2)  # behind Amount
+        run("Choose", "cboReferenceA", 0)
+        run("Take", "A", t.ws.Range("A1:G3"))
+        t.same(chosen(), [7, 2, 0, 4, 0, 6], "kept, (none) too")
+        t.same(run("IsEnabled", "cboDebitA"), False, "Debit stays behind Amount")
+
+        run("Take", "A", t.ws.Range("B1:G3"))
+        t.same(chosen(), [6, 1, 0, 3, 0, 5], "kept by name, not by place")
+
+        run("Take", "A", t.ws.Range("A1:F3"))
+        t.same(chosen(), [0, 2, 0, 4, 0, 6], "gone, though Amount is remembered")
+        t.same(run("IsEnabled", "cboDebitA"), True, "Debit back")
+
+        t.put("A1", [["Net", "Debit", "Net", None, None, "D", "x"]])
+        run("Take", "A", t.ws.Range("A1:G2"))
+        run("Choose", "cboAmountA", 3)
+        run("Choose", "cboDateA", 5)
+        run("Take", "A", t.ws.Range("A1:G3"))
+        t.same((chosen()[0], chosen()[3]), (3, 5), "repeated and blank, by letter")
+
+        run("Take", "A", t.ws.Range("B1:G3"))
+        t.same((chosen()[0], chosen()[3]), (0, 4), "Net (C) is not Net")
+
+        t.same(run("Chosen", "cboAmountB"), -1, "B has no range yet")
 
 
 def refuses(t):
@@ -473,6 +544,54 @@ def messages_of_a_run(t):
     stopped("error: broken", "error in the form", ("frmReconciler", REPORT_CALL, 'Err.Raise 5, , "broken"'))
 
 
+def stopped_by_the_form(t):
+    """Esc can reach the form instead of VBA: then Cancel is clicked. The close box does the same."""
+    every_row = (
+        "svcReconcile", "Private Const PROGRESS_EVERY As Double = 0.2     ' seconds",
+        "Private Const PROGRESS_EVERY As Double = -1",
+    )
+
+    with form(t, every_row, ("svcReconcile", "DoEvents", "DoEvents: Interrupt stage")) as run:
+        rows_a, rows_b = [row(n) for n in range(1, 151)], [row(n) for n in range(1001, 1151)]
+        books, state = t.app.Workbooks.Count, None
+
+        for stage in ("amounts and dates", "one to many", "many to one"):
+            for by_box in (False, True):
+                label = f"{stage}, {'close box' if by_box else 'Cancel'}"
+
+                filled(t, run, rows_a, rows_b)
+                state = state or run("StateOf")
+                run("StopAt", stage, by_box)
+                run("ClickReconcile")
+                t.same((run("TakeNotes"), run("OpenForms")), ("Stopped with Esc.", 0), label)
+                t.same((t.app.Workbooks.Count, run("StateOf")), (books, state), f"{label}, state")
+
+        filled(t, run, rows_a, rows_b)
+        run("StopAt", "", False)
+        run("ClickReconcile")
+        t.same((run("TakeNotes"), t.app.Workbooks.Count), ("", books + 1), "the next run is not stopped")
+
+
+def status_bar(t):
+    written = [
+        ("svcReconcileReport", line, line.replace("Application.StatusBar =", "WriteBar"))
+        for line in STATUS_LINES
+    ]
+
+    with form(t, *written) as run:
+        for label in ("first run", "second run"):
+            filled(t, run)
+            run("ClickReconcile")
+            notes = run("TakeNotes").split("|")
+            t.same([note for note in notes if note != "bar Boolean FALSE"], [], label)
+
+        filled(t, run)
+        run("ShowInBar", "mine")
+        run("ClickReconcile")
+        t.same((run("TakeNotes").split("|")[-1], t.app.StatusBar), ("bar String MINE", "mine"), "a real text")
+        t.app.StatusBar = False
+
+
 def one_run_at_a_time(t):
     """What the engine's DoEvents lets through: a second click, another range, the close box."""
     during = (
@@ -484,8 +603,14 @@ def one_run_at_a_time(t):
     with form(t, during) as run:
         filled(t, run)
         run("ClickReconcile")
-        t.same(run("TakeNotes"), f"still open: {t.ws.Name}!A1:F2|recorded", "notes")
+        t.same(run("TakeNotes"), f"still open: {place(t, 'A1:F2')}|recorded", "notes")
         t.same(run("OpenForms"), 0, "closed at the end")
+
+    with form(t, RECORDER) as run:
+        filled(t, run)
+        run("ClickAtNextNote")
+        run("ClickReconcile")
+        t.same(run("TakeNotes"), "recorded", "a click while the message shows")
 
 
 def shortcut(t):
@@ -517,11 +642,14 @@ CASES = {
     "form/lists": lists,
     "form/amount or debit and credit": amount_or_debit_credit,
     "form/picking": picking,
+    "form/picking again": picking_again,
     "form/refuses": refuses,
     "form/handed over": handed_over,
     "form/blank not remembered": blank_not_remembered,
     "form/whole run": whole_run,
     "form/messages of a run": messages_of_a_run,
+    "form/stopped by the form": stopped_by_the_form,
+    "form/status bar": status_bar,
     "form/one run at a time": one_run_at_a_time,
     "form/shortcut": shortcut,
 }

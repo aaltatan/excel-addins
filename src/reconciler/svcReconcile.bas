@@ -27,8 +27,13 @@ Private Const WARNING_ROW As String = "Warning"
 Private Const ERROR_ROW As String = "Error"
 
 Private Const SUGGESTION_LIMIT As Long = 3
-Private Const PROGRESS_EVERY As Long = 100
+Private Const PROGRESS_EVERY As Double = 0.2     ' seconds
 Private Const ESC_PRESSED As Long = 18
+
+' Set by the form while Reconcile runs: stops it as Esc does.
+Public stopRequested As Boolean
+
+Private lastProgress As Double
 
 Private Type RowTable
     count As Long
@@ -68,6 +73,8 @@ Public Function Reconcile(ByVal rowsA As Variant, ByVal rowsB As Variant, ByVal 
 
     cancelKey = Application.EnableCancelKey
     Application.EnableCancelKey = xlErrorHandler
+
+    stopRequested = False
 
     Set results = New Collection
 
@@ -283,7 +290,7 @@ Private Sub MatchReferences(ByRef tableA As RowTable, ByRef tableB As RowTable, 
 
     For rowA = 1 To tableA.count
 
-        If rowA Mod PROGRESS_EVERY = 0 Then ShowProgress "references", rowA, tableA.count
+        ShowProgress "references", rowA, tableA.count
 
         If rowsByReference.Exists(tableA.references(rowA)) Then
 
@@ -339,7 +346,7 @@ Private Sub MatchAmounts(ByRef tableA As RowTable, ByRef tableB As RowTable, ByV
 
     For rowA = 1 To tableA.count
 
-        If rowA Mod PROGRESS_EVERY = 0 Then ShowProgress "amounts and dates", rowA, tableA.count
+        ShowProgress "amounts and dates", rowA, tableA.count
 
         If Not tableA.placed(rowA) Then
 
@@ -646,7 +653,7 @@ Private Sub SuggestGroups(ByRef targets As RowTable, ByRef others As RowTable, B
 
     For targetRow = 1 To targets.count
 
-        If targetRow Mod PROGRESS_EVERY = 0 Then ShowProgress LCase$(rule), targetRow, targets.count
+        ShowProgress LCase$(rule), targetRow, targets.count
 
         If targets.dated(targetRow) And Not targets.placed(targetRow) Then
             CollectMembers others, order, targets.days(targetRow), CDbl(settings(1)), members
@@ -829,12 +836,21 @@ Private Function CanReach(ByRef members As MemberList, ByVal passed As Long, ByV
 
 End Function
 
-' DoEvents keeps Excel from looking hung, which would keep Esc from it.
+' Called for every row; the clock decides, since a row can take from microseconds to a tenth of a
+' second. DoEvents keeps Excel from looking hung, which would keep Esc from it, and lets the form
+' set stopRequested.
 Private Sub ShowProgress(ByVal stage As String, ByVal rowIndex As Long, ByVal rowCount As Long)
+
+    ' Abs: Timer starts again from 0 at midnight
+    If Abs(Timer - lastProgress) < PROGRESS_EVERY Then Exit Sub
+
+    lastProgress = Timer
 
     Application.StatusBar = "Reconcile, " & stage & ": row " & rowIndex & " of " & rowCount & " (Esc stops)"
 
     DoEvents
+
+    If stopRequested Then Err.Raise ESC_PRESSED
 
 End Sub
 
