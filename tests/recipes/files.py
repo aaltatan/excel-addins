@@ -137,6 +137,11 @@ def filtered(t):
     def table(sheet):
         sheet.ListObjects.Add(1, sheet.Range("A1:B5"), None, 1).Range.AutoFilter(1, "x")
 
+    def both(sheet):
+        sheet.Range("D1:E5").Value = [["P", "Q"], *rows[1:]]
+        table(sheet)
+        sheet.Range("D1:E5").AutoFilter(1, "y")
+
     def advanced(sheet):
         sheet.Range("D1:D2").Value = (("A",), ("x",))
         sheet.Range("A1:B5").AdvancedFilter(1, sheet.Range("D1:D2"))
@@ -145,11 +150,15 @@ def filtered(t):
         sheet.Rows(3).Hidden = True
         sheet.Columns(2).Hidden = True
 
-    for change in (auto, table, advanced, by_hand):
+    for change in (auto, table, both, advanced, by_hand):
         path = make(t, change.__name__ + ".xlsx", rows, change)
 
         t.same(run(t, path, step("Rename column", "B", "New")), ok(path, 4, 4), change.__name__)
-        t.same(saved(t, "A1:B5"), [["A", "New"], *rows[1:]], change.__name__)
+        got = saved(t, "A1:E5")
+        t.same([row[:2] for row in got], [["A", "New"], *rows[1:]], change.__name__)
+
+        if change is both:
+            t.same([row[3:] for row in got], [["P", "Q"], *rows[1:]], "second filter")
 
 
 def protected(t):

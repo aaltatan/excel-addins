@@ -661,19 +661,26 @@ Private Function LastColumnOf(ByVal sheet As Worksheet) As Long
 
 End Function
 
-' The last row that holds something, or headerRow. The used range alone also counts formatted cells.
+' The last row that holds something, or headerRow. The used range alone also counts formatted
+' cells, maybe a million rows of them, so the rows are halved, not walked.
 Private Function LastRowOf(ByVal sheet As Worksheet, ByVal headerRow As Long) As Long
 
-    LastRowOf = sheet.UsedRange.Row + sheet.UsedRange.Rows.Count - 1
-
-    Do While LastRowOf > headerRow
-
-        If Application.WorksheetFunction.CountA(sheet.Rows(LastRowOf)) > 0 Then Exit Function
-
-        LastRowOf = LastRowOf - 1
-    Loop
+    Dim lastRow As Long
+    Dim middle As Long
 
     LastRowOf = headerRow
+    lastRow = sheet.UsedRange.Row + sheet.UsedRange.Rows.Count - 1
+
+    Do While LastRowOf < lastRow
+        middle = LastRowOf + (lastRow - LastRowOf + 1) \ 2
+
+        If Application.WorksheetFunction.CountA(sheet.Range(sheet.Rows(middle), sheet.Rows(lastRow))) > 0 Then
+            LastRowOf = middle
+        Else
+            lastRow = middle - 1
+        End If
+
+    Loop
 
 End Function
 
