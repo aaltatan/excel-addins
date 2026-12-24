@@ -51,6 +51,7 @@ Private Type ReportState
     rowCount As Long
 
     ' what PutBack needs
+    oldFormulas As Variant          ' of the figures
     writing As Boolean
     addedMatched As Range
     addedUnmatched As Range
@@ -117,7 +118,7 @@ Restore:
 
     If state.writing Then PutBack state
 
-    message = message & IIf(state.writing, " The report is as it was", " Nothing was changed") & _
+    message = message & IIf(state.writing, " The contents of the report are as they were", " Nothing was changed") & _
               IIf(state.filtersCleared, ", but its filters were cleared.", ".")
 
     GoTo CleanUp
@@ -137,7 +138,6 @@ Private Function Decide(ByVal report As Workbook, ByRef state As ReportState) As
     Dim acceptedRows As Object
     Dim message As String
     Dim figures As Variant
-    Dim moved As Range
 
     message = ReadReport(report, state)
 
@@ -167,12 +167,7 @@ Private Function Decide(ByVal report As Workbook, ByRef state As ReportState) As
     End If
 
     If message = "" Then
-        Set moved = MovedRows(state)
-        message = TableError(moved)
-    End If
-
-    If message = "" Then
-        WriteState state, figures, moved
+        WriteState state, figures
     Else
         Decide = message & UNCHANGED
     End If
@@ -209,6 +204,8 @@ Private Function ReadSummary(ByVal report As Workbook, ByRef state As ReportStat
     Dim message As String
 
     message = FindSheet(report, "Summary", state.summarySheet)
+
+    If message = "" Then message = LayoutError(state.summarySheet, FIGURE_CELLS)
 
     If message = "" Then
         message = HeaderError(state.summarySheet, Split(svcReconcileReport.SUMMARY_HEADERS, "|"))
@@ -254,6 +251,7 @@ Private Function ReadSummary(ByVal report As Workbook, ByRef state As ReportStat
     End If
 
     state.oldFigures = state.summarySheet.Range(FIGURE_CELLS).Value2
+    state.oldFormulas = state.summarySheet.Range(FIGURE_CELLS).Formula
 
 End Function
 
@@ -287,6 +285,10 @@ Private Function ReadCategory(ByVal report As Workbook, ByRef state As ReportSta
 
         .headers = Split(headers, "|")
         .sideColumn = Application.Match("Side", .headers, 0)
+
+        If message = "" Then
+            message = LayoutError(.sheet, .sheet.Range("A1").Resize(1, UBound(.headers) + 1).EntireColumn.Address)
+        End If
 
         If message = "" Then message = HeaderError(.sheet, .headers)
 
@@ -412,6 +414,21 @@ Private Function FindSheet(ByVal report As Workbook, ByVal sheetName As String, 
         End If
 
     Next candidate
+
+End Function
+
+' A table can grow with the rows added under it, block the delete, or hide rows with its own
+' filter, and a merged cell drops what is written to it without an error.
+Private Function LayoutError(ByVal sheet As Worksheet, ByVal address As String) As String
+
+    If sheet.ListObjects.Count > 0 Then
+        LayoutError = sheet.Name & " holds an Excel table. Convert it to a range first " & _
+                      "(Table Design > Convert to Range)."
+
+    ' Null when only some of the cells are merged
+    ElseIf IsNull(sheet.Range(address).MergeCells) Or sheet.Range(address).MergeCells Then
+        LayoutError = sheet.Name & " holds merged cells where the report writes. Unmerge them first."
+    End If
 
 End Function
 
@@ -823,27 +840,12 @@ Private Function JoinedRuns(ByVal sheet As Worksheet, ByRef runs() As String, By
 
 End Function
 
-' Excel refuses to delete several blocks of rows at once when one of them touches a table.
-Private Function TableError(ByVal moved As Range) As String
+Private Sub WriteState(ByRef state As ReportState, ByVal figures As Variant)
 
-    Dim table As ListObject
-
-    If moved.Areas.Count = 1 Then Exit Function
-
-    For Each table In moved.Worksheet.ListObjects
-
-        If Not Application.Intersect(moved, table.Range) Is Nothing Then
-            TableError = "Suggested holds an Excel table. Turn it into a range (Table Design, Convert to Range), " & _
-                         "then apply again."
-        End If
-
-    Next table
-
-End Function
-
-Private Sub WriteState(ByRef state As ReportState, ByVal figures As Variant, ByVal moved As Range)
-
+    Dim moved As Range
     Dim category As Long
+
+    Set moved = MovedRows(state)
 
     ' a block written over filtered rows lands on the wrong ones
     ClearFilters state.summarySheet, state.filtersCleared
@@ -869,21 +871,6 @@ Private Sub WriteState(ByRef state As ReportState, ByVal figures As Variant, ByV
 End Sub
 
 Private Sub ClearFilters(ByVal sheet As Worksheet, ByRef cleared As Boolean)
-
-    Dim table As ListObject
-
-    For Each table In sheet.ListObjects
-
-        If Not table.AutoFilter Is Nothing Then
-
-            If table.AutoFilter.FilterMode Then
-                table.AutoFilter.ShowAllData
-                cleared = True
-            End If
-
-        End If
-
-    Next table
 
     ' the sheet's own ShowAllData fails when only the header row is filtered
     If sheet.AutoFilterMode Then
@@ -1022,6 +1009,6 @@ Private Sub PutBack(ByRef state As ReportState)
 
     If Not state.addedUnmatched Is Nothing Then state.addedUnmatched.Value2 = Empty
 
-    state.summarySheet.Range(FIGURE_CELLS).Value2 = state.oldFigures
+    state.summarySheet.Range(FIGURE_CELLS).Formula = state.oldFormulas
 
 End Sub

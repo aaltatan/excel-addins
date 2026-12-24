@@ -307,35 +307,46 @@ def advanced_filter(t):
 
 
 def tables(t):
-    """The user made tables of the sheets, and filtered one. Excel deletes only one block of rows over a table."""
+    """Excel can refuse a delete beside a table, and a table grows with the rows under it: none is accepted."""
     report = two_pairs(t)
     accept(report, 2)
+    sheet = report.Worksheets("Suggested")
+    path = str(t.tmp / "tables.xlsx")
 
-    sort(report.Worksheets("Suggested").Range("A1:K5"), "D")
+    # over the report's cells, and beside them
+    for name, address in (("Summary", "G1:H6"), ("Matched", "A1:J3"), ("Suggested", "N1:O3"), ("Unmatched", "A1:G2")):
+        report.SaveCopyAs(path)
+        book = t.app.Workbooks.Open(path)
+        table = book.Worksheets(name).ListObjects.Add(1, book.Worksheets(name).Range(address), None, 1)
+        before = contents(book)
 
-    for name, address in (("Matched", "A1:J3"), ("Suggested", "A1:K5")):
-        report.Worksheets(name).ListObjects.Add(1, report.Worksheets(name).Range(address), None, 1)
+        decide(t, book, f"{name} holds an Excel table. Convert it to a range first (Table Design > Convert to Range). "
+                        f"{UNCHANGED}", name)
+        t.same(contents(book), before, f"{name}, contents")
+        t.same(table.Range.Address.replace("$", ""), address, f"{name}, table")
+        book.Close(False)
 
-    report.Worksheets("Suggested").ListObjects(1).Range.AutoFilter(4, "A")
-    before = contents(report)
-    decide(t, report, "Suggested holds an Excel table. Turn it into a range (Table Design, Convert to Range), then apply "
-                      f"again. {UNCHANGED}", "table")
-    t.same(contents(report), before, "table, contents")
-    t.same(report.Worksheets("Suggested").Rows(4).Hidden, True, "table, still filtered")
-
-    report.Worksheets("Suggested").ListObjects(1).Unlist()
-    decide(t, report)
+    # doing as the message says, with a filtered table
+    table = sheet.ListObjects.Add(1, sheet.Range("A1:K5"), None, 1)
+    table.Range.AutoFilter(4, "A")
+    table.Unlist()
+    decide(t, report, label="converted")
 
     t.same(places(report, "Matched", (0, 2, 3)), [(1, "A", 4), (1, "B", 4), (2, "A", 2), (2, "B", 2)], "matched")
     t.same(places(report, "Suggested", (1, 3, 4)), [(3, "A", 3), (3, "B", 3)], "suggested")
-    t.same(report.Worksheets("Suggested").UsedRange.EntireRow.Hidden, False, "hidden")
+    t.same(sheet.UsedRange.EntireRow.Hidden, False, "hidden")
 
-    # one block of rows is no trouble, also when the table is left empty
-    report.Worksheets("Suggested").ListObjects.Add(1, report.Worksheets("Suggested").Range("A1:K3"), None, 1)
-    accept(report, 3)
-    decide(t, report, label="the rest")
-    t.same(rows_of(report, "Summary")[1], ["Matched", 3, 3, 45, 45], "the rest, summary")
-    decide(t, report, "Type Yes in the Accept column first.", "empty table")
+
+def merged_outside(t):
+    """The user's own columns may hold merged cells, also beside rows that go."""
+    report = two_pairs(t)
+    accept(report, 2)
+
+    for name, address in (("Summary", "G1:H4"), ("Matched", "K3:L5"), ("Suggested", "L2:M4"), ("Unmatched", "H1:H4")):
+        report.Worksheets(name).Range(address).Merge()
+
+    decide(t, report)
+    t.same(places(report, "Matched", (0, 2, 3)), [(1, "A", 4), (1, "B", 4), (2, "A", 2), (2, "B", 2)], "matched")
 
 
 def none(t):
@@ -501,6 +512,13 @@ def refuses(t):
     refused("Summary: the row Total is not as Reconciler wrote it.", cell("Summary", "D5", "x"))
     refused("Summary: the row Signs is not as Reconciler wrote it.", deleted("Summary", 3))
     refused("Summary: the row Signs is not as Reconciler wrote it.", cell("Summary", "B12", None))
+
+    # in the free rows, where the accepted ones would land, and in rows that are filled
+    for name, address in (("Matched", "A4:J4"), ("Matched", "F4:F5"), ("Matched", "G4:H4"), ("Matched", "J3:J4"),
+                          ("Unmatched", "A5:B5"), ("Suggested", "H2:H3"), ("Summary", "B2:C2")):
+        refused(f"{name} holds merged cells where the report writes. Unmerge them first.",
+                lambda sheets: sheets[name].Range(address).Merge())
+
     refused("Unprotect the sheet Unmatched first.", lambda sheets: sheets["Unmatched"].Protect("x"))
 
 
@@ -546,10 +564,15 @@ def array_formula(t):
     sheet.Range("O3:O4").FormulaArray = "=G3:G4*2"
     sheet.Range("P2").Formula = "=SUM(G2:G7)"
     report.Worksheets("Skipped").Range("H1").Formula = "=SUM(Suggested!G6:G7)"
+    report.Worksheets("Skipped").Range("H2").Formula = "=SUM(Matched!F1:F3)"
+    report.Worksheets("Summary").Range("B2").Formula = '=COUNTIF(Matched!C:C,"A")'
+    report.Worksheets("Summary").Range("B5").Formula = "=SUM(B2:B4)"
+    report.Worksheets("Summary").Range("E5").Formula = "=SUM(E2:E4)"
     accept(report, 1)
     accept(report, 3)
     before = contents(report)
-    failed = "The decisions could not be applied: You can't change part of an array. The report is as it was"
+    failed = ("The decisions could not be applied: You can't change part of an array. The contents of the report are as "
+              "they were")
 
     decide(t, report, f"{failed}.")
     t.same(contents(report), before, "contents")
@@ -609,7 +632,7 @@ def failures(t):
         for label, line in (("Summary not written", wrote), ("rows not deleted", deleting)):
             t.same(
                 probe(report, change=("svcReconcileDecisions", line, 'Err.Raise 5, , "halfway"')),
-                ("The decisions could not be applied: halfway. The report is as it was.", *state),
+                ("The decisions could not be applied: halfway. The contents of the report are as they were.", *state),
                 label,
             )
             t.same(contents(report), before, f"{label}, contents")
@@ -639,6 +662,7 @@ CASES = {
     "accept/filtered targets": filtered_targets,
     "accept/advanced filter": advanced_filter,
     "accept/tables": tables,
+    "accept/merged outside": merged_outside,
     "accept/none": none,
     "accept/reopened": reopened,
     "accept/totals": totals,
