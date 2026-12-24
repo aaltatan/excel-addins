@@ -290,6 +290,7 @@ def log_fails(t):
     thread.join(5)
 
     t.same(counts, [3, 0, 0], "counts")
+    t.same(".." in message, False, f"message {message!r}")
     t.same(message.startswith("The log could not be saved: ") and folder in message, True, f"message {message!r}")
     t.same(names(outputs(t.tmp)[0]), ["Log.xlsx", "a.xlsx", "b.xlsx", "c.xlsx"], "files")
     t.same((outputs(t.tmp)[0] / "Log.xlsx").read_bytes(), b"mine", "the other file")
@@ -359,16 +360,23 @@ def settings_back(t):
 def nothing_open(t):
     """The recipe is the first workbook Excel opens, and would hand it its Manual mode."""
     path = make(t, "a.xlsx")
-    recipe_path = recipe(t)
-    t.app.Calculation = MANUAL
-    book = t.app.Workbooks.Open(str(recipe_path))
-    book.Save()
-    book.Close(False)
+    recipes = [recipe(t), recipe(t, ("Run macro", "", "", "", "", "", "", ""))]
+
+    for recipe_path in recipes:
+        book = t.app.Workbooks.Open(str(recipe_path))
+        t.app.Calculation = MANUAL
+        book.Save()
+        book.Close(False)
+
+        with zipfile.ZipFile(recipe_path) as saved:
+            t.same(b'calcMode="manual"' in saved.read("xl/workbook.xml"), True, "recipe in Manual mode")
+
     t.app.Calculation = AUTOMATIC
     t.ws.Parent.Close(False)
 
-    for paths, count in (([str(path)], 1), (None, 0)):
-        got = t.run("RunFiles", paths, str(recipe_path))
+    # the refused one first: a file that is run sets the mode by itself
+    for recipe_path, count in ((recipes[1], 0), (recipes[0], 1)):
+        got = t.run("RunFiles", [str(path)], str(recipe_path))
         t.same(got[2], count, f"ok count {got[0]}")
         t.same(t.app.Workbooks.Count, 0, "open workbooks")
 

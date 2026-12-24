@@ -66,9 +66,6 @@ Public Function RunFiles(ByVal files As Variant, ByVal recipePath As String) As 
     keyBefore = Application.EnableCancelKey
     Application.EnableCancelKey = xlDisabled
 
-    ' one pressed earlier is not for this run
-    EscWasPressed
-
     If Not IsArray(files) Then
         message = "There are no files to run."
 
@@ -77,7 +74,6 @@ Public Function RunFiles(ByVal files As Variant, ByVal recipePath As String) As 
 
     ' made first: with no workbook open Excel would take its calculation mode from the recipe
     Set logBook = Application.Workbooks.Add(xlWBATWorksheet)
-    Application.Calculation = settings(0)
 
     recipe = svcRecipe.LoadRecipe(recipePath)
     message = recipe(0)
@@ -352,7 +348,7 @@ Failed:
         Exit Function
     End If
 
-    MakeFolder = "Files cannot be created and deleted in the output folder: " & Err.Description & "."
+    MakeFolder = "Files cannot be created and deleted in the output folder: " & Sentence(Err.Description)
 
     Resume CleanUp
 
@@ -413,9 +409,16 @@ CleanUp:
     Exit Function
 
 Failed:
-    SaveLog = "The log could not be saved: " & Err.Description & "."
+    SaveLog = "The log could not be saved: " & Sentence(Err.Description)
 
     Resume CleanUp
+
+End Function
+
+' Some of Excel's error texts end with a full stop, others do not.
+Private Function Sentence(ByVal text As String) As String
+
+    Sentence = text & IIf(Right$(text, 1) = ".", "", ".")
 
 End Function
 
