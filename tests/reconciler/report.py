@@ -258,6 +258,18 @@ def unmatched_notes(t):
            "counts")
 
 
+def suggested_warnings(t):
+    # the search for A 2 finds 100 + 1, then runs out of tries
+    report = reconcile(t, [row(101)], [row(100), row(1), *EVEN], per_row=40)
+    reasons = {(r[3], r[4]): r[2] for r in rows_of(report, "Suggested")[1:]}
+
+    t.same(rows_of(report, "Summary")[17][1:3], [1, 0], "count")
+    t.same(
+        reasons[("A", 2)], "One to many. The search for groups was not finished: it stopped after 40 tries.", "warned"
+    )
+    t.same(reasons[("B", 3)], "One to many", "not warned")
+
+
 def summary_sheet(t):
     # A 2 has two candidates, so it is in two suggestions and counts once
     report = reconcile(
@@ -485,29 +497,32 @@ End Function
 
 
 @contextmanager
-def changed_copy(t):
-    """probe(module, line, new line): runs Probe in a copy of the add-in with that line changed for one run."""
+def changed_copy(t, code=PROBE, settings=(AMOUNT, SETTINGS)):
+    """probe(*arguments, change=(module, line, new line)): runs Probe in a copy of the add-in with that line changed for one run."""
     path = t.tmp / "Changed.xlam"
     t.app.Workbooks(t.addin_name).SaveCopyAs(str(path))
     copy = t.app.Workbooks.Open(str(path))
 
-    def probe(*ranges, change=None):
+    def probe(*arguments, change=None):
         if change:
             module, old, new = change
-            code = copy.VBProject.VBComponents(module).CodeModule
-            number = next(n for n in range(1, code.CountOfLines + 1) if code.Lines(n, 1).strip() == old)
-            line = code.Lines(number, 1)
-            code.ReplaceLine(number, new)
+            lines = copy.VBProject.VBComponents(module).CodeModule
+            # the VBA editor gives a name one spelling, upper and lower case, in the whole project
+            number = next(
+                n for n in range(1, lines.CountOfLines + 1) if lines.Lines(n, 1).strip().lower() == old.lower()
+            )
+            line = lines.Lines(number, 1)
+            lines.ReplaceLine(number, new)
 
         try:
-            return t.app.Run(f"'{copy.Name}'!Probe", *ranges, AMOUNT, SETTINGS)
+            return t.app.Run(f"'{copy.Name}'!Probe", *arguments, *settings)
 
         finally:
             if change:
-                code.ReplaceLine(number, line)
+                lines.ReplaceLine(number, line)
 
     try:
-        copy.VBProject.VBComponents.Add(1).CodeModule.AddFromString(PROBE)
+        copy.VBProject.VBComponents.Add(1).CodeModule.AddFromString(code)
 
         yield probe
 
@@ -582,6 +597,7 @@ CASES = {
     "report/suggested": suggested_sheet,
     "report/opposite signs": opposite_signs,
     "report/unmatched notes": unmatched_notes,
+    "report/suggested warnings": suggested_warnings,
     "report/summary": summary_sheet,
     "report/skipped": skipped_sheet,
     "report/nothing to match": nothing_to_match,

@@ -10,15 +10,24 @@ Attribute VB_Name = "svcReconcileReport"
 Option Explicit
 Option Private Module
 
-Private Const MATCHED As String = "Matched"
-Private Const SUGGESTED As String = "Suggested"
-Private Const UNMATCHED As String = "Unmatched"
+Public Const MATCHED As String = "Matched"
+Public Const SUGGESTED As String = "Suggested"
+Public Const UNMATCHED As String = "Unmatched"
 
 Private Const SOURCE_HEADERS As String = "Side|Row|Date|Amount|Reference|Description"
 Private Const DIFFERENCE_HEADERS As String = "|Amount difference|Days difference"
 
+Public Const SUMMARY_HEADERS As String = "Category|Rows in A|Rows in B|Total of A|Total of B"
+Public Const MATCHED_HEADERS As String = "Match|Rule|" & SOURCE_HEADERS & DIFFERENCE_HEADERS
+Public Const SUGGESTED_HEADERS As String = "Accept|Suggestion|Reason|" & SOURCE_HEADERS & DIFFERENCE_HEADERS
+Public Const UNMATCHED_HEADERS As String = SOURCE_HEADERS & "|Note"
+
+' tells a report from any other workbook
+Public Const REPORT_PROPERTY As String = "ReconcilerReport"
+
 ' Rows of Summary.
-Private Const TOTAL_ROW As Long = 5
+Public Const TOTAL_ROW As Long = 5
+Public Const SIGNS_ROW As Long = 12
 Private Const SKIPPED_ROW As Long = 6
 Private Const DATES_ROW As Long = 17
 Private Const CUT_ROW As Long = 18
@@ -115,18 +124,14 @@ Private Function MakeReport(ByVal rangeA As Range, ByVal columnsA As Variant, By
     Set report = Workbooks.Add(xlWBATWorksheet)
 
     WriteSheet report, "Summary", summary
-    WriteSheet report, MATCHED, CategoryCells(MATCHED, "Match|Rule|" & SOURCE_HEADERS & DIFFERENCE_HEADERS, 3, _
-                                              tableA(1), tableB(1), results, settings(3))
-    WriteSheet report, SUGGESTED, CategoryCells(SUGGESTED, "Accept|Suggestion|Reason|" & SOURCE_HEADERS & _
-                                                DIFFERENCE_HEADERS, 4, tableA(1), tableB(1), results, settings(3))
-    WriteSheet report, UNMATCHED, CategoryCells(UNMATCHED, SOURCE_HEADERS & "|Note", 1, _
-                                                tableA(1), tableB(1), results, settings(3))
+    WriteSheet report, MATCHED, CategoryCells(MATCHED, MATCHED_HEADERS, 3, tableA(1), tableB(1), results, settings(3))
+    WriteSheet report, SUGGESTED, CategoryCells(SUGGESTED, SUGGESTED_HEADERS, 4, tableA(1), tableB(1), results, settings(3))
+    WriteSheet report, UNMATCHED, CategoryCells(UNMATCHED, UNMATCHED_HEADERS, 1, tableA(1), tableB(1), results, settings(3))
     WriteSheet report, "Skipped", SkippedCells(tableA(2), tableB(2))
 
     AddAcceptList report.Worksheets(SUGGESTED)
 
-    ' tells a report from any other workbook
-    report.CustomDocumentProperties.Add Name:="ReconcilerReport", LinkToContent:=False, _
+    report.CustomDocumentProperties.Add Name:=REPORT_PROPERTY, LinkToContent:=False, _
                                         Type:=msoPropertyTypeNumber, Value:=1
 
     report.Worksheets("Summary").Activate
@@ -207,7 +212,7 @@ Private Function SummaryCells(ByRef tableA As Variant, ByRef tableB As Variant, 
 
     ReDim cellValues(1 To NEVER_ROW, 1 To 5)
 
-    PutRow cellValues, 1, Array("Category", "Rows in A", "Rows in B", "Total of A", "Total of B")
+    PutRow cellValues, 1, Split(SUMMARY_HEADERS, "|")
     PutRow cellValues, 2, Array(MATCHED, 0, 0)
     PutRow cellValues, 3, Array(SUGGESTED, 0, 0)
     PutRow cellValues, 4, Array(UNMATCHED, 0, 0)
@@ -218,7 +223,7 @@ Private Function SummaryCells(ByRef tableA As Variant, ByRef tableB As Variant, 
     PutRow cellValues, 9, Array("Amount tolerance", settings(0))
     PutRow cellValues, 10, Array("Date tolerance (days)", settings(1))
     PutRow cellValues, 11, Array("Largest group (rows)", settings(2))
-    PutRow cellValues, 12, Array("Signs", IIf(settings(3), "Opposite: B is compared with its signs turned", "Same"))
+    PutRow cellValues, SIGNS_ROW, Array("Signs", IIf(settings(3), "Opposite: B is compared with its signs turned", "Same"))
     PutRow cellValues, 13, Array("Group tries per row", settings(4))
     PutRow cellValues, 14, Array("Group tries in all", settings(5))
 
@@ -329,8 +334,9 @@ Private Function CategoryCells(ByVal category As String, ByVal headers As String
                 PutSource cellValues, rowIndex, sideColumn, "B", rowsB, results(resultIndex, 4)
             End If
 
+            rowKey = results(resultIndex, 3) & results(resultIndex, 4)
+
             If category = UNMATCHED Then
-                rowKey = results(resultIndex, 3) & results(resultIndex, 4)
                 cellValues(rowIndex, 7) = results(resultIndex, 6)
 
                 If warnings.Exists(rowKey) Then
@@ -343,6 +349,11 @@ Private Function CategoryCells(ByVal category As String, ByVal headers As String
                 cellValues(rowIndex, sideColumn - 1) = results(resultIndex, 5)
                 cellValues(rowIndex, sideColumn + 6) = differences(results(resultIndex, 2), 1)
                 cellValues(rowIndex, sideColumn + 7) = differences(results(resultIndex, 2), 2)
+
+                ' ApplyDecisions needs it if the row goes to Unmatched
+                If warnings.Exists(rowKey) Then
+                    cellValues(rowIndex, sideColumn - 1) = results(resultIndex, 5) & ". " & warnings(rowKey)
+                End If
             End If
 
         End If
@@ -450,7 +461,7 @@ Private Sub PutSource(ByRef cellValues() As Variant, ByVal rowIndex As Long, ByV
 End Sub
 
 ' As text, since a cell formatted as Text shows a number of 12 digits as 1.23457E+11.
-Private Function TextOf(ByVal cellValue As Variant) As Variant
+Public Function TextOf(ByVal cellValue As Variant) As Variant
 
     If IsError(cellValue) Or IsEmpty(cellValue) Then
         TextOf = cellValue
@@ -461,7 +472,7 @@ Private Function TextOf(ByVal cellValue As Variant) As Variant
 End Function
 
 ' The value as it must be written to a column formatted as Text to stay as it is.
-Private Function KeptText(ByVal cellValue As Variant) As Variant
+Public Function KeptText(ByVal cellValue As Variant) As Variant
 
     KeptText = cellValue
 
@@ -504,17 +515,7 @@ Private Sub WriteSheet(ByVal report As Workbook, ByVal sheetName As String, ByRe
 
     For columnIndex = 1 To UBound(cellValues, 2)
 
-        Select Case cellValues(1, columnIndex)
-            Case "Reference", "Description", "Value"
-                reportSheet.Columns(columnIndex).NumberFormat = "@"
-
-            Case "Date"
-                reportSheet.Columns(columnIndex).NumberFormat = "yyyy-mm-dd"
-
-            Case "Amount", "Amount difference", "Total of A", "Total of B"
-                reportSheet.Columns(columnIndex).NumberFormat = "#,##0.00##"
-        End Select
-
+        FormatColumn reportSheet.Columns(columnIndex), cellValues(1, columnIndex)
     Next columnIndex
 
     With reportSheet.Range("A1").Resize(UBound(cellValues, 1), UBound(cellValues, 2))
@@ -522,6 +523,21 @@ Private Sub WriteSheet(ByVal report As Workbook, ByVal sheetName As String, ByRe
         .Rows(1).Font.Bold = True
         .Columns.AutoFit
     End With
+
+End Sub
+
+Public Sub FormatColumn(ByVal target As Range, ByVal header As String)
+
+    Select Case header
+        Case "Reference", "Description", "Value"
+            target.NumberFormat = "@"
+
+        Case "Date"
+            target.NumberFormat = "yyyy-mm-dd"
+
+        Case "Amount", "Amount difference", "Total of A", "Total of B"
+            target.NumberFormat = "#,##0.00##"
+    End Select
 
 End Sub
 
