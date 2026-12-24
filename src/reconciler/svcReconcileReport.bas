@@ -125,8 +125,10 @@ Private Function MakeReport(ByVal rangeA As Range, ByVal columnsA As Variant, By
 
     WriteSheet report, "Summary", summary
     WriteSheet report, MATCHED, CategoryCells(MATCHED, MATCHED_HEADERS, 3, tableA(1), tableB(1), results, settings(3))
-    WriteSheet report, SUGGESTED, CategoryCells(SUGGESTED, SUGGESTED_HEADERS, 4, tableA(1), tableB(1), results, settings(3))
-    WriteSheet report, UNMATCHED, CategoryCells(UNMATCHED, UNMATCHED_HEADERS, 1, tableA(1), tableB(1), results, settings(3))
+    WriteSheet report, SUGGESTED, CategoryCells(SUGGESTED, SUGGESTED_HEADERS, 4, tableA(1), tableB(1), results, _
+                                                settings(3))
+    WriteSheet report, UNMATCHED, CategoryCells(UNMATCHED, UNMATCHED_HEADERS, 1, tableA(1), tableB(1), results, _
+                                                settings(3))
     WriteSheet report, "Skipped", SkippedCells(tableA(2), tableB(2))
 
     AddAcceptList report.Worksheets(SUGGESTED)
@@ -223,7 +225,8 @@ Private Function SummaryCells(ByRef tableA As Variant, ByRef tableB As Variant, 
     PutRow cellValues, 9, Array("Amount tolerance", settings(0))
     PutRow cellValues, 10, Array("Date tolerance (days)", settings(1))
     PutRow cellValues, 11, Array("Largest group (rows)", settings(2))
-    PutRow cellValues, SIGNS_ROW, Array("Signs", IIf(settings(3), "Opposite: B is compared with its signs turned", "Same"))
+    PutRow cellValues, SIGNS_ROW, Array("Signs", IIf(settings(3), "Opposite: B is compared with its signs turned", _
+                                                     "Same"))
     PutRow cellValues, 13, Array("Group tries per row", settings(4))
     PutRow cellValues, 14, Array("Group tries in all", settings(5))
 

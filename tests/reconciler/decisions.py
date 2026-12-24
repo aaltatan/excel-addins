@@ -245,6 +245,12 @@ def tables(t):
     t.same(places(report, "Suggested", (1, 3, 4)), [(3, "A", 3), (3, "B", 3)], "suggested")
     t.same(report.Worksheets("Suggested").UsedRange.EntireRow.Hidden, False, "hidden")
 
+    # the table loses its last rows
+    accept(report, 3)
+    decide(t, report, label="the rest")
+    t.same(rows_of(report, "Summary")[1], ["Matched", 3, 3, 45, 45], "the rest, summary")
+    decide(t, report, "Type Yes in the Accept column first.", "empty table")
+
 
 def none(t):
     report = rivals_report(t)
@@ -252,6 +258,7 @@ def none(t):
     report.Saved = True
 
     decide(t, report, "Type Yes in the Accept column first.", "nothing typed")
+    t.same(report.Saved, True, "not marked as changed")
 
     for text in ("No", "Yes!", "Y", True, 1, "=NA()"):
         accept(report, 1, text)
@@ -503,9 +510,17 @@ def failures(t):
             t.same(contents(report), before, f"{label}, contents")
 
         t.same(probe(report), ("", *state), "finished")
+        t.same(places(report, "Suggested", (1, 3, 4, 11, 12)), [(4, "A", 3, "004", 6), (4, "B", 4, "007", 8)], "left")
+        t.same(places(report, "Unmatched", (0, 1)), [("B", 3), ("B", 6)], "unmatched")
 
-    t.same(places(report, "Suggested", (1, 3, 4, 11, 12)), [(4, "A", 3, "004", 6), (4, "B", 4, "007", 8)], "left")
-    t.same(places(report, "Unmatched", (0, 1)), [("B", 3), ("B", 6)], "unmatched")
+        # a sheet that cannot be written any more
+        accept(report, 4)
+        message, *after = probe(report, change=("svcReconcileDecisions", wrote,
+                                                'state.summarySheet.Protect "x": Err.Raise 5, , "halfway"'))
+
+        t.same(tuple(after), state, "not put back, Excel's state")
+        t.same((message.startswith("The decisions could not be applied: halfway. Its old contents could not be put back"),
+                message.endswith("Do not use or save this report.")), (True, True), message)
 
 
 CASES = {

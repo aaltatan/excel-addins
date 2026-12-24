@@ -1060,7 +1060,8 @@ Private Sub RewriteRows(ByRef state As ReportState, ByVal firstRow As Long, ByVa
         isTextColumn = (block.Cells(1, columnIndex).NumberFormat = "@")
 
         For rowIndex = 1 To lastRow - firstRow + 1
-            cellValues(rowIndex, columnIndex) = state.sheets(IN_SUGGESTED).cellValues(firstRow + rowIndex - 1, columnIndex)
+            cellValues(rowIndex, columnIndex) = _
+                state.sheets(IN_SUGGESTED).cellValues(firstRow + rowIndex - 1, columnIndex)
             oldFormula = state.oldFormulas(firstRow + rowIndex - 1, columnIndex)
             changed(rowIndex, columnIndex) = True
 
