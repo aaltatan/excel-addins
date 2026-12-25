@@ -22,6 +22,9 @@ Private Const OPTION3 As Long = 6
 ' The id in the files of openpyxl and XlsxWriter, which do not calculate. No Excel file has it.
 Private Const OTHER_PROGRAM_VERSION As Long = 124519
 
+' Excel's own limit for the whole path of a workbook
+Private Const LONGEST_PATH As Long = 218
+
 Private Const NO_ROWS As String = "The sheet holds no rows under its header."
 
 ' Runs a recipe (LoadRecipe's result) on one file and saves what it leaves as a new .xlsx.
@@ -53,6 +56,8 @@ Public Function RunFile(ByVal filePath As String, ByVal recipe As Variant, ByVal
     If message = "" And LCase$(Right$(outputPath, 5)) <> ".xlsx" Then
         message = "An output file name must end in .xlsx."
     End If
+
+    If message = "" Then message = TooLongPath(outputPath)
 
     If message = "" And files.FileExists(outputPath) Then
         message = "The output file already exists: nothing was saved."
@@ -119,6 +124,16 @@ Failed:
     message = "The file was not finished: " & Err.Description
 
     Resume Done
+
+End Function
+
+' "" or that Excel cannot save a file there.
+Public Function TooLongPath(ByVal outputPath As String) As String
+
+    If Len(outputPath) > LONGEST_PATH Then
+        TooLongPath = "The path of the output is too long for Excel: " & Len(outputPath) & " characters, " & _
+                      LONGEST_PATH & " at most. Use a folder with a shorter path or a shorter file name."
+    End If
 
 End Function
 

@@ -1,12 +1,19 @@
 import hashlib
+import os
 import re
+import signal
 import subprocess
 import threading
 import time
 import zipfile
 
+import pywintypes
+import win32com.client
 import win32con
-import win32gui
+import win32file
+import win32process
+
+from build import ROOT
 
 MANUAL, AUTOMATIC = -4135, -4105
 DISABLED = 0
@@ -157,10 +164,22 @@ def files_in(t):
            tuple(str(folder / name) for name in ("a.xlsm", "b.XLSX", "C.xls", "d.xlsb", arabic)), "files")
     t.same(t.run("FilesIn", str(folder / "Recipe output 2026-12-23 101010")),
            (str(folder / "Recipe output 2026-12-23 101010" / "z.xlsx"),), "one file")
-    t.same(t.run("FilesIn", str(t.tmp / "none")), None, "missing folder")
+    t.same(t.run("FilesIn", str(t.tmp / "none")), "The folder could not be read: Path not found.", "missing folder")
+    refused(t, t.run("FilesIn", str(t.tmp / "none")), recipe(t), "The folder could not be read: Path not found.")
 
     (t.tmp / "empty").mkdir()
     t.same(t.run("FilesIn", str(t.tmp / "empty")), None, "empty folder")
+
+    # RD: list folder
+    subprocess.run(["icacls", str(folder), "/deny", "*S-1-1-0:(RD)"], check=True, capture_output=True)
+
+    try:
+        got = t.run("FilesIn", str(folder))
+
+    finally:
+        subprocess.run(["icacls", str(folder), "/remove:d", "*S-1-1-0"], check=True, capture_output=True)
+
+    t.same(got, "The folder could not be read: Permission denied.", "closed folder")
 
 
 def same_name(t):
@@ -280,47 +299,202 @@ def no_delete(t):
     t.same([str(folder) in got[0] for folder in left], [True], "the folder left is named")
 
 
-def log_fails(t):
-    """Something else takes the name Log.xlsx during the run."""
-    paths = [make(t, name) for name in ("a.xlsx", "b.xlsx", "c.xlsx")]
+def log_locked(t, until):
+    """A run of six files with the log locked from the first result on, until(folder) holds."""
+    paths = [make(t, f"{number}.xlsx") for number in range(6)]
     recipe_path = recipe(t)
+    release = threading.Event()
+    locked = []
 
-    thread = when(lambda: outputs(t.tmp), lambda: (outputs(t.tmp)[0] / "Log.xlsx").write_bytes(b"mine"))
-    message, folder, *counts = t.run("RunFiles", [str(path) for path in paths], str(recipe_path))
+    def lock():
+        folder = outputs(t.tmp)[0]
+        handle = None
+
+        while not handle:
+            try:
+                handle = win32file.CreateFile(str(folder / "Log.xlsx"), win32con.GENERIC_READ, 0, None,
+                                              win32con.OPEN_EXISTING, 0, None)
+
+            except pywintypes.error:
+                time.sleep(0.001)  # Excel is writing it
+
+        locked.append(folder)
+
+        while not release.is_set() and not until(folder):
+            time.sleep(0.01)
+
+        handle.Close()
+
+    thread = when(lambda: any((folder / "0.xlsx").exists() for folder in outputs(t.tmp)), lock)
+    got = t.run("RunFiles", [str(path) for path in paths], str(recipe_path))
+    release.set()
     thread.join(5)
+    t.same(len(locked), 1, "times locked")
 
-    t.same(counts, [3, 0, 0], "counts")
+    return got
+
+
+def log_fails(t):
+    message, folder, *counts = log_locked(t, lambda folder: False)
+
+    t.same(counts, [6, 0, 0], "counts")
     t.same(".." in message, False, f"message {message!r}")
     t.same(message.startswith("The log could not be saved: ") and folder in message, True, f"message {message!r}")
-    t.same(names(outputs(t.tmp)[0]), ["Log.xlsx", "a.xlsx", "b.xlsx", "c.xlsx"], "files")
-    t.same((outputs(t.tmp)[0] / "Log.xlsx").read_bytes(), b"mine", "the other file")
+    t.same(names(outputs(t.tmp)[0]), [*(f"{number}.xlsx" for number in range(6)), "Log.xlsx"], "files")
 
 
-def press_escape(hwnd):
-    # posted to this Excel alone: a real key would go to whatever window the user has in front
-    win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0x00010001)
-    win32gui.PostMessage(hwnd, win32con.WM_KEYUP, win32con.VK_ESCAPE, 0xC0010001)
+def log_locked_for_a_while(t):
+    message, folder, *counts = log_locked(t, lambda folder: (folder / "2.xlsx").exists())
+
+    t.same((message, counts), ("", [6, 0, 0]), "result")
+    t.same([row[1] for row in log_of(t, t.tmp / folder)], ["OK"] * 6, "log")
 
 
-def escape(t):
+def spy_on(t, body):
+    """Runs body (VBA) whenever Excel calculates: with waiting_file that is while the file is opened."""
+    book = t.app.Workbooks.Add()
+    book.VBProject.VBComponents.Add(1).CodeModule.AddFromString(
+        "Public seen As String\r\n"
+        f"Function Look()\r\n    Application.Volatile\r\n    {body}\r\nEnd Function\r\n"
+        "Function Told()\r\n    Told = seen\r\nEnd Function\r\n"
+        "Function Go(addin, first, last, recipe)\r\n"
+        """    Go = Application.Run("'" & addin & "'!RunFiles", """
+        "Array(first, ThisWorkbook.Worksheets(1).Range(\"A1\"), last), recipe)\r\nEnd Function\r\n"
+    )
+    book.Worksheets(1).Range("A1").Formula = "=Look()"
+
+    return book
+
+
+def waiting_file(t, name):
+    """As other programs write them: Excel has to calculate all open workbooks to read it."""
+    made = make(t, f"made/{name}", (("A", "B"), ("x", "=1+1")))
+    path = t.tmp / name
+
+    with zipfile.ZipFile(made) as source, zipfile.ZipFile(path, "w") as target:
+        for part in source.namelist():
+            data = re.sub(rb"<calcPr[^>]*/>", b'<calcPr calcId="124519"/>', source.read(part))
+            target.writestr(part, data)
+
+    return path
+
+
+def stop(t):
+    """Asked for while the second file is opened: that file is finished."""
+    paths = [make(t, "a.xlsx"), waiting_file(t, "b.xlsx"), make(t, "c.xlsx"), make(t, "d.xlsx")]
+    recipe_path = recipe(t)
+    spy_on(t, f"""If InStr(Application.StatusBar, "file 2 ") > 0 Then Application.Run "'{t.addin_name}'!StopRun\"""")
+
+    message, folder, counts, rows = run(t, paths, recipe_path)
+
+    t.same(message, "Stopped: 2 of 4 files were not run.", "message")
+    t.same([row[1] for row in rows], ["OK", "OK", "Not run", "Not run"], "status")
+    t.same(rows[-1], ["d.xlsx", "Not run", None, None, None, None, None], "last row")
+    t.same(names(folder), ["Log.xlsx", "a.xlsx", "b.xlsx"], "outputs")
+
+
+def old_stop(t):
+    paths = [make(t, "a.xlsx"), make(t, "b.xlsx")]
+    t.run("StopRun")
+    message, folder, counts, rows = run(t, paths)
+
+    t.same((message, counts), ("", [2, 0, 0]), "result")
+
+
+def unexpected_error(t):
+    """The second path is a cell that turns into an error during the first file."""
+    paths = [waiting_file(t, "a.xlsx"), make(t, "b.xlsx"), make(t, "c.xlsx")]
+    recipe_path = recipe(t)
+    spy = spy_on(t, f'Look = IIf(InStr(Application.StatusBar, "file 1 ") > 0, CVErr(2042), "{paths[1]}")')
+
+    message, folder, *counts = t.app.Run(f"'{spy.Name}'!Go", t.addin_name, str(paths[0]), str(paths[2]), str(recipe_path))
+    rows = log_of(t, t.tmp / folder)
+
+    t.same(counts, [1, 0, 0], "counts")
+    t.same(message, "The run stopped (Type mismatch): 2 of 3 files were not run.", "message")
+    t.same([row[:2] + [row[5]] for row in rows], [
+        ["a.xlsx", "OK", None],
+        ["b.xlsx", "Not run", "The run stopped (Type mismatch)"],
+        ["c.xlsx", "Not run", None],
+    ], "log")
+    t.same(t.app.StatusBar in (False, "FALSE"), True, "status bar")
+
+
+def killed(t):
+    """An Excel of its own is ended while it runs, maybe while it saves the log."""
     paths = [make(t, f"{number}.xlsx") for number in range(10)]
     recipe_path = recipe(t)
-    hwnd = t.app.Hwnd
+    app = win32com.client.DispatchEx("Excel.Application")
+    pid = win32process.GetWindowThreadProcessId(app.Hwnd)[1]
+    app.EnableEvents = False
+    addin = app.Workbooks.Open(str(ROOT / "build" / t.addin_name), ReadOnly=True)
 
-    # during the second file or a later one
-    thread = when(lambda: any((folder / "0.xlsx").exists() for folder in outputs(t.tmp)), lambda: press_escape(hwnd))
-    message, folder, counts, rows = run(t, paths, recipe_path)
+    thread = when(lambda: any((folder / "2.xlsx").exists() for folder in outputs(t.tmp)),
+                  lambda: os.kill(pid, signal.SIGTERM))
+
+    try:
+        app.Run(f"'{addin.Name}'!RunFiles", [str(path) for path in paths], str(recipe_path))
+        t.same("finished", "killed", "run")
+
+    except pywintypes.com_error:
+        pass
+
     thread.join(5)
+    folder = outputs(t.tmp)[0]
 
-    done = counts[0]
-    t.same(1 <= done < 10, True, f"stopped after {done}")
-    t.same(message, f"Stopped with Esc: {10 - done} of 10 files were not run.", "message")
-    t.same([row[1] for row in rows], ["OK"] * done + ["Not run"] * (10 - done), "status")
-    t.same(rows[-1], ["9.xlsx", "Not run", None, None, None, None, None], "last row")
+    # ended between the two steps that put the new log in place of the last
+    if not (folder / "Log.xlsx").exists():
+        next(folder.glob("*.tmp Log.xlsx")).rename(folder / "Log.xlsx")
 
-    # one pressed before the run is not for it
-    press_escape(hwnd)
-    t.same(run(t, paths[:2], recipe_path)[2], [2, 0, 0], "next run")
+    rows = log_of(t, folder)
+    status = [row[1] for row in rows]
+    done = status.count("OK")
+
+    t.same([row[0] for row in rows], [path.name for path in paths], "files in the log")
+    t.same(2 <= done < 10, True, f"{done} files logged as done")
+    t.same(status, ["OK"] * done + ["Not run"] * (10 - done), "status")
+
+
+def brackets(t):
+    """Excel opens such a file, but cannot save one."""
+    paths = [make(t, "plain.xlsx").rename(t.tmp / "a[1].xlsx"), make(t, "a(1).xlsx")]
+    message, folder, counts, rows = run(t, paths)
+
+    t.same((message, counts), ("", [2, 0, 0]), "result")
+    t.same(names(folder), ["Log.xlsx", "a(1) (2).xlsx", "a(1).xlsx"], "outputs")
+    t.same([row[5] for row in rows], ["Saved as a(1).xlsx.", "Saved as a(1) (2).xlsx."], "messages")
+
+
+def deep_folder(t, length):
+    """A folder in t.tmp whose path has this many characters."""
+    path = t.tmp
+    left = length - len(str(path))
+
+    while left > 0:
+        size = left if left <= 100 else 90
+        path = path / ("d" * (size - 1))
+        left -= size
+
+    path.mkdir(parents=True)
+
+    return path
+
+
+def long_paths(t):
+    """The output folder adds 32 characters; Excel takes 218."""
+    folder = deep_folder(t, 157)
+    paths = [make(t, folder / f"{'n' * 40}.xlsx"), make(t, folder / "a.xlsx")]
+    message, output, counts, rows = run(t, paths)
+
+    t.same((message, counts), ("", [1, 0, 1]), "result")
+    t.same(rows[0][5], "The path of the output is too long for Excel: 235 characters, 218 at most. "
+                       "Use a folder with a shorter path or a shorter file name.", "message")
+
+    path = make(t, deep_folder(t, 180) / "a.xlsx")
+    got = t.run("RunFiles", [str(path)], str(recipe(t)))
+    t.same(tuple(got[1:]), ("", 0, 0, 0), "result without room for the log")
+    t.same(got[0].startswith("The path of the output is too long for Excel: 221 "), True, got[0])
+    t.same([item.name for item in path.parent.iterdir()], ["a.xlsx"], "no folder")
 
 
 def settings_back(t):
@@ -389,36 +563,17 @@ def nothing_open(t):
 
 
 def status_bar(t):
-    """Seen by a formula of the user's: a file from another program has the open workbooks calculated."""
-    paths = []
-
-    for name in ("a.xlsx", "b.xlsx"):
-        made = make(t, f"made/{name}", (("A", "B"), ("x", "=1+1")))
-        paths.append(t.tmp / name)
-
-        with zipfile.ZipFile(made) as source, zipfile.ZipFile(paths[-1], "w") as target:
-            for part in source.namelist():
-                data = re.sub(rb"<calcPr[^>]*/>", b'<calcPr calcId="124519"/>', source.read(part))
-                target.writestr(part, data)
-
+    """What a formula of the user's sees while the files are opened."""
+    paths = [waiting_file(t, "a.xlsx"), waiting_file(t, "b.xlsx")]
     recipe_path = recipe(t)
-    spy = t.app.Workbooks.Add()
-    spy.VBProject.VBComponents.Add(1).CodeModule.AddFromString(
-        "Public seen As String\r\n"
-        "Function Look()\r\n"
-        "    Application.Volatile\r\n"
-        '    seen = seen & Application.StatusBar & "/" & Application.EnableCancelKey & "|"\r\n'
-        "End Function\r\n"
-        "Function Told()\r\n    Told = seen\r\nEnd Function\r\n"
-    )
-    spy.Worksheets(1).Range("A1").Formula = "=Look()"
+    spy = spy_on(t, 'seen = seen & Application.StatusBar & "/" & Application.EnableCancelKey & "|"')
     t.app.StatusBar = False
 
     run(t, paths, recipe_path)
     seen = t.app.Run(f"'{spy.Name}'!Told").split("|")
 
     for number in (1, 2):
-        t.same(f"Recipe: file {number} of 2. Esc stops after this file./{DISABLED}" in seen, True, f"{number} in {seen}")
+        t.same(f"Recipe: file {number} of 2/{DISABLED}" in seen, True, f"{number} in {seen}")
 
 
 CASES = {
@@ -436,7 +591,13 @@ CASES = {
     "folder/no delete": no_delete,
     "folder/log columns": log_columns,
     "folder/log fails": log_fails,
-    "folder/escape": escape,
+    "folder/log locked": log_locked_for_a_while,
+    "folder/stop": stop,
+    "folder/old stop": old_stop,
+    "folder/unexpected error": unexpected_error,
+    "folder/killed": killed,
+    "folder/brackets": brackets,
+    "folder/long paths": long_paths,
     "folder/settings back": settings_back,
     "folder/nothing open": nothing_open,
     "folder/status bar": status_bar,

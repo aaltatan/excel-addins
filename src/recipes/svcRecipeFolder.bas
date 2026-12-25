@@ -4,7 +4,12 @@ Attribute VB_Name = "svcRecipeFolder"
 '
 ' The results go into one new folder beside the first file, with a Log.xlsx that
 ' has one row for every file given, whatever became of it. The user reads the log
-' instead of opening the files. Esc stops the run after the file it is in.
+' instead of opening the files, so it is on disk before the first file is run and
+' again after each one: it is there even if Excel dies half way.
+'
+' StopRun (the form's Cancel button) ends the run after the file it is in. The key
+' is not read here: Excel loses an Esc of its own window while it opens a file, or
+' ends the macro without any error handler being run.
 '==============================================================================
 Option Explicit
 Option Private Module
@@ -17,26 +22,10 @@ Private Const LOG_STEP As Long = 5
 Private Const LOG_MESSAGE As Long = 6
 Private Const LOG_COLUMNS As Long = 7
 
-Private Const WM_KEYDOWN As Long = &H100
-Private Const PM_REMOVE As Long = 1
+Private stopRequested As Boolean
 
-Private Type WindowMessage
-    window As LongPtr
-    message As Long
-    wParam As LongPtr
-    lParam As LongPtr
-    time As Long
-    x As Long
-    y As Long
-    unused As Long
-End Type
-
-Private Declare PtrSafe Function PeekMessage Lib "user32" Alias "PeekMessageW" ( _
-    ByRef found As WindowMessage, ByVal window As LongPtr, ByVal firstMessage As Long, _
-    ByVal lastMessage As Long, ByVal removal As Long) As Long
-
-' files: 1-based list of full paths. Array(message, output folder, ok count, check count, failed count)
-' No output folder means that no file was run.
+' files: 1-based list of full paths, or what FilesIn gives. Array(message, output folder, ok count,
+' check count, failed count). No output folder means that no file was run.
 Public Function RunFiles(ByVal files As Variant, ByVal recipePath As String) As Variant
 
     Dim settings As Variant
@@ -58,19 +47,24 @@ Public Function RunFiles(ByVal files As Variant, ByVal recipePath As String) As 
     Dim checkCount As Long
     Dim failedCount As Long
     Dim notRunCount As Long
+    Dim errorRow As Long
+    Dim isError As Boolean
 
     On Error GoTo Failed
 
+    stopRequested = False
     settings = svcRecipeRun.QuietSettings()
     textBefore = Application.StatusBar
     keyBefore = Application.EnableCancelKey
     Application.EnableCancelKey = xlDisabled
 
-    If Not IsArray(files) Then
+    If VarType(files) = vbString Then
+        message = files
+    ElseIf Not IsArray(files) Then
         message = "There are no files to run."
-
-        GoTo Done
     End If
+
+    If message <> "" Then GoTo Done
 
     ' made first: with no workbook open Excel would take its calculation mode from the recipe
     Set logBook = Application.Workbooks.Add(xlWBATWorksheet)
@@ -78,7 +72,7 @@ Public Function RunFiles(ByVal files As Variant, ByVal recipePath As String) As 
     recipe = svcRecipe.LoadRecipe(recipePath)
     message = recipe(0)
 
-    If message = "" Then message = CheckOptions(recipe(3))
+    If message = "" Then message = CheckStepsAlone(recipe(3))
 
     If message <> "" Then GoTo Done
 
@@ -96,19 +90,24 @@ Public Function RunFiles(ByVal files As Variant, ByVal recipePath As String) As 
 
     If message <> "" Then GoTo Done
 
+    SaveLog logBook, logRows, outputFolder
+
     For fileIndex = 1 To fileCount
 
-        If EscWasPressed() Then
-            message = "Stopped with Esc"
+        ' a click or key that waits for the form arrives here
+        DoEvents
+
+        If stopRequested Then
+            message = "Stopped"
 
             Exit For
         End If
 
-        Application.StatusBar = "Recipe: file " & fileIndex & " of " & fileCount & ". Esc stops after this file."
+        Application.StatusBar = "Recipe: file " & fileIndex & " of " & fileCount
         result = svcRecipeRun.RunFile(files(LBound(files) + fileIndex - 1), recipe, _
                                       disk.BuildPath(outputFolder, outputNames(fileIndex)))
 
-        For columnIndex = 1 To LOG_COLUMNS
+        For columnIndex = LOG_STATUS To LOG_COLUMNS
             logRows(fileIndex, columnIndex) = result(columnIndex - 1)
         Next columnIndex
 
@@ -129,10 +128,12 @@ Public Function RunFiles(ByVal files As Variant, ByVal recipePath As String) As 
         End Select
 
         If result(LOG_STATUS - 1) <> "Failed" And _
-           StrComp(outputNames(fileIndex), result(LOG_FILE - 1), vbTextCompare) <> 0 Then
+           StrComp(outputNames(fileIndex), logRows(fileIndex, LOG_FILE), vbTextCompare) <> 0 Then
             logRows(fileIndex, LOG_MESSAGE) = "Saved as " & outputNames(fileIndex) & "."
         End If
 
+        ' a failure is not the end: the log is saved again after the next file and at the end
+        SaveLog logBook, logRows, outputFolder
     Next fileIndex
 
 Done:
@@ -140,6 +141,16 @@ Done:
 
     If outputFolder <> "" Then
         notRunCount = fileCount - okCount - checkCount - failedCount
+
+        If isError Then
+
+            For fileIndex = fileCount To 1 Step -1
+
+                If logRows(fileIndex, LOG_STATUS) = "Not run" Then errorRow = fileIndex
+            Next fileIndex
+
+            logRows(errorRow, LOG_MESSAGE) = message
+        End If
 
         If message <> "" Then message = message & ": " & notRunCount & " of " & fileCount & " files were not run."
 
@@ -151,8 +162,10 @@ Done:
 
     End If
 
-    ' still open when there was no folder to save it in
     If Not logBook Is Nothing Then logBook.Close SaveChanges:=False
+
+    ' a key pressed during the last file would close the message shown next
+    DoEvents
 
     ' StatusBar gives False while the text is Excel's own, but "FALSE" once a macro has set it
     If VarType(textBefore) = vbString And StrComp(textBefore, CStr(False), vbTextCompare) <> 0 Then
@@ -161,8 +174,6 @@ Done:
         Application.StatusBar = False
     End If
 
-    ' one that is left would close the message shown next
-    EscWasPressed
     Application.EnableCancelKey = keyBefore
     svcRecipeRun.PutBack settings
 
@@ -172,13 +183,21 @@ Done:
 
 Failed:
     message = "The run stopped (" & Err.Description & ")"
+    isError = True
 
     Resume Done
 
 End Function
 
+' Ends the run after the file it is in. Without a run it does nothing.
+Public Sub StopRun()
+
+    stopRequested = True
+
+End Sub
+
 ' The full paths of the workbooks in a folder, without its subfolders, sorted (1-based).
-' Empty when there are none or the folder cannot be read.
+' Empty when there are none. A text when the folder cannot be read: the reason.
 Public Function FilesIn(ByVal folderPath As String) As Variant
 
     Dim disk As Object
@@ -219,13 +238,16 @@ Public Function FilesIn(ByVal folderPath As String) As Variant
 
     If fileCount > 0 Then FilesIn = paths
 
+    Exit Function
+
 Failed:
+    FilesIn = "The folder could not be read: " & Sentence(Err.Description)
 
 End Function
 
 ' "" or the first step whose tool or options are wrong whatever the files hold: each step is
 ' checked alone, on a sheet that has just the column it asks for.
-Private Function CheckOptions(ByVal steps As Variant) As String
+Private Function CheckStepsAlone(ByVal steps As Variant) As String
 
     Dim oneRow(1 To 1, 1 To 8) As Variant
     Dim header(1 To 1, 1 To 1) As Variant
@@ -241,12 +263,12 @@ Private Function CheckOptions(ByVal steps As Variant) As String
             oneRow(1, columnIndex) = fields(columnIndex)
         Next columnIndex
 
-        CheckOptions = svcRecipe.CheckRecipe(oneRow, header)
+        CheckStepsAlone = svcRecipe.CheckRecipe(oneRow, header)
 
-        If CheckOptions <> "" Then
+        If CheckStepsAlone <> "" Then
 
             ' its own number in place of the 1 of "Step 1: "
-            CheckOptions = "Step " & (rowIndex - LBound(steps, 1) + 1) & Mid$(CheckOptions, 7)
+            CheckStepsAlone = "Step " & (rowIndex - LBound(steps, 1) + 1) & Mid$(CheckStepsAlone, 7)
 
             Exit Function
         End If
@@ -256,7 +278,7 @@ Private Function CheckOptions(ByVal steps As Variant) As String
 End Function
 
 ' An output name for each file (1-based): its own with .xlsx, or with a number if that is taken.
-' No number makes a name that another file has by itself.
+' No number makes a name that another file has by itself. Excel cannot save a name with [ or ].
 Private Function OutputNamesOf(ByVal files As Variant) As String()
 
     Dim disk As Object
@@ -277,11 +299,12 @@ Private Function OutputNamesOf(ByVal files As Variant) As String()
     ReDim result(1 To UBound(files) - LBound(files) + 1)
 
     For fileIndex = 1 To UBound(result)
-        ownNames(disk.GetBaseName(files(LBound(files) + fileIndex - 1)) & ".xlsx") = True
+        result(fileIndex) = Replace(Replace(disk.GetBaseName(files(LBound(files) + fileIndex - 1)), "[", "("), "]", ")")
+        ownNames(result(fileIndex) & ".xlsx") = True
     Next fileIndex
 
     For fileIndex = 1 To UBound(result)
-        baseName = disk.GetBaseName(files(LBound(files) + fileIndex - 1))
+        baseName = result(fileIndex)
         result(fileIndex) = baseName & ".xlsx"
         number = 1
 
@@ -319,6 +342,10 @@ Private Function MakeFolder(ByVal parentPath As String, ByRef outputFolder As St
         folderPath = firstPath & " (" & number & ")"
     Loop
 
+    MakeFolder = svcRecipeRun.TooLongPath(disk.BuildPath(folderPath, LOG_NAME))
+
+    If MakeFolder <> "" Then Exit Function
+
     disk.CreateFolder folderPath
     isMade = True
 
@@ -354,11 +381,12 @@ Failed:
 
 End Function
 
-' "" or why the log was not saved. The book is closed in both cases.
-Private Function SaveLog(ByRef book As Workbook, ByVal logRows As Variant, ByVal folderPath As String) As String
+' "" or why the log was not saved.
+Private Function SaveLog(ByVal book As Workbook, ByVal logRows As Variant, ByVal folderPath As String) As String
 
     Dim disk As Object
-    Dim unfinished As String
+    Dim logPath As String
+    Dim newPath As String
     Dim rowIndex As Long
     Dim columnIndex As Variant
 
@@ -386,25 +414,23 @@ Private Function SaveLog(ByRef book As Workbook, ByVal logRows As Variant, ByVal
         .Columns(1).Resize(, LOG_COLUMNS).AutoFit
     End With
 
-    ' under another name first: Excel refuses SaveAs to the name of an open workbook, and the
-    ' log of an earlier run may be open
+    ' not SaveAs: it refuses the name of an open workbook, which an earlier log or an input may have.
+    ' Not over the last log: an Excel that dies while it writes would leave no readable one.
     Set disk = CreateObject("Scripting.FileSystemObject")
-    unfinished = disk.BuildPath(folderPath, disk.GetTempName & " " & LOG_NAME)
-    book.SaveAs unfinished, FileFormat:=xlOpenXMLWorkbook
-    book.Close SaveChanges:=False
-    Set book = Nothing
-    disk.MoveFile unfinished, disk.BuildPath(folderPath, LOG_NAME)
+    logPath = disk.BuildPath(folderPath, LOG_NAME)
+    newPath = disk.BuildPath(folderPath, disk.GetTempName & " " & LOG_NAME)
+    book.SaveCopyAs newPath
+
+    If disk.FileExists(logPath) Then disk.DeleteFile logPath
+
+    disk.MoveFile newPath, logPath
 
     Exit Function
 
 CleanUp:
     On Error Resume Next
 
-    If Not book Is Nothing Then book.Close SaveChanges:=False
-
-    Set book = Nothing
-
-    If unfinished <> "" Then disk.DeleteFile unfinished
+    If newPath <> "" Then disk.DeleteFile newPath
 
     Exit Function
 
@@ -419,18 +445,5 @@ End Function
 Private Function Sentence(ByVal text As String) As String
 
     Sentence = text & IIf(Right$(text, 1) = ".", "", ".")
-
-End Function
-
-' True when Esc was pressed in this Excel since the last call. With the interrupt key off VBA does
-' not look at the keys, so they wait in the window's queue; the other keys in it are dropped.
-Private Function EscWasPressed() As Boolean
-
-    Dim found As WindowMessage
-
-    Do While PeekMessage(found, 0, WM_KEYDOWN, WM_KEYDOWN, PM_REMOVE) <> 0
-
-        If found.wParam = vbKeyEscape Then EscWasPressed = True
-    Loop
 
 End Function
