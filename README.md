@@ -5,7 +5,7 @@ with a keyboard shortcut and is independent. Install only the ones you want.
 
 | Add-in | Shortcut | What it does | Download |
 |---|---|---|---|
-| Advanced Copy | Ctrl+Shift+C | Copy, clean and transform cell text. Six tabs of tools, and Ctrl+Z undoes them | [Advanced Copy.xlam](addins/Advanced%20Copy.xlam) |
+| Advanced Copy | Ctrl+Shift+C | Copy, clean and transform cell text, and copy a table as JSON, SQL, Markdown or a WhatsApp / Telegram message. Six tabs of tools, and Ctrl+Z undoes them | [Advanced Copy.xlam](addins/Advanced%20Copy.xlam) |
 | Search | Ctrl+Shift+P | Search palette: find a row by typing (Arabic-aware), then write a value from it into the active cell | [Search.xlam](addins/Search.xlam) |
 | Navigator | Ctrl+Shift+G | Find a row by typing, jump to it and edit a value in place | [Navigator.xlam](addins/Navigator.xlam) |
 | Date Picker | Ctrl+Shift+D | Pick a date into the active cell | [Date Picker.xlam](addins/Date%20Picker.xlam) |
