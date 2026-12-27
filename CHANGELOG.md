@@ -1,0 +1,26 @@
+# Changelog
+
+## 1.1.0 (2026-12-27)
+
+### Added
+
+- **Advanced Copy**
+  - Copy a table as JSON, Python, JavaScript, SQL, Markdown, a text table, or a WhatsApp / Telegram
+    message.
+  - Round numbers up, down or to the nearest, into the column beside them.
+  - Fill empty cells from the right and from below, as well as from the left and from above.
+  - Paste into empty cells only: filled cells keep their content.
+  - From / to a table: skip cells that are already filled, or join text with a separator you choose.
+  - Find similar names: choose the search algorithm, show or hide the score, choose the separator, or
+    put the results in a dropdown in the cell.
+
+### Fixed
+
+- **Advanced Copy:** Ctrl+Z puts back every kind of data validation rule.
+- **Navigator:** error 401 when jumping to a sheet that opens a window of its own.
+- **Navigator:** no rows found on a protected sheet.
+
+## 1.0.0 (2026-12-18)
+
+First release, with eight add-ins: Advanced Copy, Search, Navigator, Date Picker, Time Picker,
+Date Time Picker, Input As String and Functions, and a script that installs them all.
