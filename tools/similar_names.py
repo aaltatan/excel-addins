@@ -21,6 +21,8 @@ CHANGES = [
         "' CHANGED 2026-12-27 (asked by the user)\n"
         "'   * FuzzyMatch: the search palette's algorithms (svcSearch) can pick the names; the\n"
         "'     score then only orders them. The score comes after a separator, or not at all.\n"
+        "'     The names can go into one cell with a dropdown. The list is kept in the cell: no\n"
+        "'     sheet is added to the workbook, so a list that is too long loses its last names.\n"
         "'\n"
         "' KNOWN ISSUES\n",
     ),
@@ -30,7 +32,10 @@ CHANGES = [
         "Private Const TINY As Double = 0.000001\n"
         "\n"
         "' FuzzyMatch by the score alone; the other algorithms are svcSearch's ALGO_ constants.\n"
-        "Public Const ALGO_SIMILARITY As Long = -1\n",
+        "Public Const ALGO_SIMILARITY As Long = -1\n"
+        "\n"
+        "' Excel takes a longer list, but then can't open the saved .xlsx. A quote counts twice.\n"
+        "Private Const LIST_CAPACITY As Long = 253\n",
     ),
     (
         "svcLookup",
@@ -54,7 +59,8 @@ CHANGES = [
         "' scores 100%. Returns \"\" or why it stopped.\n",
         "' scores 100%. With an algorithm of svcSearch, that picks the names and the score only\n"
         "' orders them (threshold and everyLetter don't count). Without showScore only the name\n"
-        "' is written. Returns \"\" or why it stopped.\n",
+        "' is written. inOneCell: the best name in the cell and all of them in its dropdown.\n"
+        "' Returns \"\", how many names a dropdown could not take, or why it stopped.\n",
     ),
     (
         "svcLookup",
@@ -70,6 +76,12 @@ CHANGES = [
         "    Dim bestScores() As Double\n    Dim rowIndex As Long\n    Dim columnIndex As Long\n\n    On Error GoTo Failed\n",
         "    Dim bestScores() As Double\n"
         "    Dim foldedNames() As String\n"
+        "    Dim lists() As String\n"
+        "    Dim resultText As String\n"
+        "    Dim columnTotal As Long\n"
+        "    Dim leftOut As Long\n"
+        "    Dim shortLists As Long\n"
+        "    Dim lastShortRow As Long\n"
         "    Dim rowIndex As Long\n"
         "    Dim columnIndex As Long\n"
         "\n"
@@ -85,6 +97,19 @@ CHANGES = [
         "\n"
         "    If showScore And separator = \"\" Then\n"
         "        FuzzyMatch = \"Type a separator.\"\n"
+        "\n"
+        "        Exit Function\n"
+        "    End If\n"
+        "\n"
+        "    If inOneCell And showScore And BreaksList(separator) Then\n"
+        "        FuzzyMatch = \"The separator of a dropdown can't hold a comma or Excel's list separator (\" & _\n"
+        "                     Application.International(xlListSeparator) & \").\"\n"
+        "\n"
+        "        Exit Function\n"
+        "    End If\n"
+        "\n"
+        "    If inOneCell And selected.Worksheet.ProtectContents And Not selected.Worksheet.ProtectionMode Then\n"
+        "        FuzzyMatch = \"Stopped: the sheet is protected, so it can't take dropdowns.\"\n"
         "\n"
         "        Exit Function\n"
         "    End If\n",
@@ -114,11 +139,24 @@ CHANGES = [
         "svcLookup",
         "newValues(rowIndex, columnIndex) = entries(bestIndexes(columnIndex)).DisplayText & _\n"
         "                                                           \" (\" & Int(bestScores(columnIndex) * 100 + TINY) & \"%)\"\n",
-        "newValues(rowIndex, columnIndex) = entries(bestIndexes(columnIndex)).DisplayText\n"
+        "resultText = entries(bestIndexes(columnIndex)).DisplayText\n"
         "\n"
         "                        If showScore Then\n"
-        "                            newValues(rowIndex, columnIndex) = newValues(rowIndex, columnIndex) & separator & _\n"
-        "                                                               Int(bestScores(columnIndex) * 100 + TINY) & \"%\"\n"
+        "                            resultText = resultText & separator & Int(bestScores(columnIndex) * 100 + TINY) & \"%\"\n"
+        "                        End If\n"
+        "\n"
+        "                        If columnIndex <= columnTotal Then newValues(rowIndex, columnIndex) = resultText\n"
+        "\n"
+        "                        If inOneCell Then\n"
+        "\n"
+        "                            If Not AddToList(lists(rowIndex), resultText) Then\n"
+        "                                leftOut = leftOut + 1\n"
+        "\n"
+        "                                If rowIndex <> lastShortRow Then shortLists = shortLists + 1\n"
+        "\n"
+        "                                lastShortRow = rowIndex\n"
+        "                            End If\n"
+        "\n"
         "                        End If\n"
         "\n",
     ),
@@ -164,6 +202,67 @@ CHANGES = [
         "\n"
         "End Sub\n"
         "\n"
+        "' Text that can't be part of a dropdown item: Excel splits the list at its own list separator,\n"
+        "' and the file keeps it with commas.\n"
+        "Private Function BreaksList(ByVal anyText As String) As Boolean\n"
+        "\n"
+        "    BreaksList = InStr(anyText, \",\") > 0 Or InStr(anyText, Application.International(xlListSeparator)) > 0 _\n"
+        "                 Or InStr(anyText, vbLf) > 0 Or InStr(anyText, vbCr) > 0\n"
+        "\n"
+        "End Function\n"
+        "\n"
+        "' Adds the item to the list of a dropdown; False when it can't be there.\n"
+        "Private Function AddToList(ByRef list As String, ByVal item As String) As Boolean\n"
+        "\n"
+        "    Dim longerList As String\n"
+        "\n"
+        "    If BreaksList(item) Or Left$(LTrim$(item), 1) = \"=\" Then Exit Function\n"
+        "\n"
+        "    longerList = list & IIf(list = \"\", \"\", Application.International(xlListSeparator)) & item\n"
+        "\n"
+        "    If 2 * Len(longerList) - Len(Replace(longerList, \"\"\"\", \"\")) > LIST_CAPACITY Then Exit Function\n"
+        "\n"
+        "    list = longerList\n"
+        "    AddToList = True\n"
+        "\n"
+        "End Function\n"
+        "\n"
+        "' One dropdown per cell; a cell without a list loses the one it had.\n"
+        "Private Sub WriteDropdowns(ByVal block As Range, ByRef lists() As String)\n"
+        "\n"
+        "    Dim rowIndex As Long\n"
+        "\n"
+        "    coreUndo.KeepDropdowns block\n"
+        "    block.Validation.Delete\n"
+        "\n"
+        "    For rowIndex = 1 To UBound(lists)\n"
+        "\n"
+        "        If lists(rowIndex) <> \"\" Then\n"
+        "\n"
+        "            With block.Cells(rowIndex, 1).Validation\n"
+        "                .Add xlValidateList, xlValidAlertStop, xlBetween, lists(rowIndex)\n"
+        "                .ShowError = False\n"
+        "            End With\n"
+        "\n"
+        "        End If\n"
+        "\n"
+        "    Next rowIndex\n"
+        "\n"
+        "End Sub\n"
+        "\n"
+        "Private Function LeftOutMessage(ByVal leftOut As Long, ByVal shortLists As Long) As String\n"
+        "\n"
+        "    Dim listSeparator As String\n"
+        "\n"
+        "    listSeparator = Application.International(xlListSeparator)\n"
+        "    LeftOutMessage = leftOut & IIf(leftOut = 1, \" match\", \" matches\") & \" did not fit in \" & _\n"
+        "                     shortLists & IIf(shortLists = 1, \" dropdown\", \" dropdowns\") & \". A list holds \" & _\n"
+        "                     LIST_CAPACITY & \" characters, and no name with a comma\" & _\n"
+        "                     IIf(listSeparator = \",\", \"\", \", \"\"\" & listSeparator & \"\"\"\") & _\n"
+        "                     \" or a line break, or with = first.\"\n"
+        "\n"
+        "End Function\n"
+        "\n"
         "' How many words two names share, one that comes twice only as often as both hold it.\n"
         "Private Function SharedWords(ByRef query As NameEntry, ByRef entry As NameEntry) As Long\n"
         "\n"
@@ -184,6 +283,137 @@ CHANGES = [
         "End Function\n"
         "\n"
         "' True when every letter of sought is in fullText, in the same order.\n",
+    ),
+    # DoEvents can wait without end when another program runs the tool; Esc works without it
+    (
+        "svcLookup",
+        " (Esc stops)\"\n            DoEvents\n",
+        " (Esc stops)\"\n",
+    ),
+    # ---- the dropdown ----
+    (
+        "svcLookup",
+        "Resize(UBound(queries, 1), bestCount)\n"
+        "    ReDim newValues(1 To UBound(queries, 1), 1 To bestCount)\n"
+        "    ReDim changed(1 To UBound(queries, 1), 1 To bestCount)\n",
+        "Resize(UBound(queries, 1), columnTotal)\n"
+        "    ReDim newValues(1 To UBound(queries, 1), 1 To columnTotal)\n"
+        "    ReDim changed(1 To UBound(queries, 1), 1 To columnTotal)\n"
+        "    ReDim lists(1 To UBound(queries, 1))\n",
+    ),
+    (
+        "svcLookup",
+        "    queries = coreRange.ValuesOf(usedSelection.Columns(1))\n    Set block = ",
+        "    queries = coreRange.ValuesOf(usedSelection.Columns(1))\n"
+        "    columnTotal = IIf(inOneCell, 1, bestCount)\n"
+        "    Set block = ",
+    ),
+    (
+        "svcLookup",
+        "        For columnIndex = 1 To bestCount\n            changed(rowIndex, columnIndex) = True\n",
+        "        For columnIndex = 1 To columnTotal\n            changed(rowIndex, columnIndex) = True\n",
+    ),
+    (
+        "svcLookup",
+        "    coreRange.WriteChanged block, newValues, changed, \"Find similar names\"\n",
+        "    ' from here on Esc would leave the cells half written\n"
+        "    Application.EnableCancelKey = xlDisabled\n"
+        "    coreRange.WriteChanged block, newValues, changed, \"Find similar names\"\n"
+        "\n"
+        "    If inOneCell Then WriteDropdowns block, lists\n"
+        "\n"
+        "    If leftOut > 0 Then FuzzyMatch = LeftOutMessage(leftOut, shortLists)\n",
+    ),
+    # ---- Ctrl+Z of the dropdowns ----
+    (
+        "coreUndo",
+        "'==============================================================================\nOption Explicit\n",
+        "'\n"
+        "' CHANGED 2026-12-27\n"
+        "'   * KeepDropdowns: the validation of the cells, for a tool that writes dropdowns.\n"
+        "'==============================================================================\n"
+        "Option Explicit\n",
+    ),
+    (
+        "coreUndo",
+        "Private hasKept As Boolean\n",
+        "Private hasKept As Boolean\n"
+        "Private keptRules As Collection         ' Nothing: the tool changed no validation\n",
+    ),
+    (
+        "coreUndo",
+        "    keptTool = \"\"\n    hasKept = False\n",
+        "    keptTool = \"\"\n    hasKept = False\n    Set keptRules = Nothing\n",
+    ),
+    (
+        "coreUndo",
+        "    coreRange.WriteCells block, keptValues, keptChanged, keptFormulaMask\n",
+        "    coreRange.WriteCells block, keptValues, keptChanged, keptFormulaMask\n"
+        "\n"
+        "    If Not keptRules Is Nothing Then PutRulesBack block\n",
+    ),
+    (
+        "coreUndo",
+        "Public Function HasSnapshot() As Boolean\n",
+        "' The validation of the block's cells. Call it after Keep (coreRange.WriteChanged), which\n"
+        "' forgets the last tool, and before changing them.\n"
+        "Public Sub KeepDropdowns(ByVal block As Range)\n"
+        "\n"
+        "    Dim ruled As Range\n"
+        "    Dim cell As Range\n"
+        "\n"
+        "    If Not hasKept Then Exit Sub\n"
+        "\n"
+        "    Set keptRules = New Collection\n"
+        "\n"
+        "    ' SpecialCells fails when the sheet has none\n"
+        "    On Error Resume Next\n"
+        "    Set ruled = block.Worksheet.Cells.SpecialCells(xlCellTypeAllValidation)\n"
+        "    On Error GoTo 0\n"
+        "\n"
+        "    If ruled Is Nothing Then Exit Sub\n"
+        "\n"
+        "    Set ruled = Application.Intersect(ruled, block)\n"
+        "\n"
+        "    If ruled Is Nothing Then Exit Sub\n"
+        "\n"
+        "    For Each cell In ruled.Cells\n"
+        "\n"
+        "        With cell.Validation\n"
+        "            keptRules.Add Array(cell.Address, .Type, .AlertStyle, .Operator, .Formula1, .Formula2, .IgnoreBlank, _\n"
+        "                                .InCellDropdown, .ShowInput, .ShowError, .InputTitle, .InputMessage, _\n"
+        "                                .ErrorTitle, .ErrorMessage)\n"
+        "        End With\n"
+        "\n"
+        "    Next cell\n"
+        "\n"
+        "End Sub\n"
+        "\n"
+        "Private Sub PutRulesBack(ByVal block As Range)\n"
+        "\n"
+        "    Dim rule As Variant\n"
+        "\n"
+        "    block.Validation.Delete\n"
+        "\n"
+        "    For Each rule In keptRules\n"
+        "\n"
+        "        With block.Worksheet.Range(rule(0)).Validation\n"
+        "            .Add rule(1), rule(2), rule(3), rule(4), rule(5)\n"
+        "            .IgnoreBlank = rule(6)\n"
+        "            .InCellDropdown = rule(7)\n"
+        "            .ShowInput = rule(8)\n"
+        "            .ShowError = rule(9)\n"
+        "            .InputTitle = rule(10)\n"
+        "            .InputMessage = rule(11)\n"
+        "            .ErrorTitle = rule(12)\n"
+        "            .ErrorMessage = rule(13)\n"
+        "        End With\n"
+        "\n"
+        "    Next rule\n"
+        "\n"
+        "End Sub\n"
+        "\n"
+        "Public Function HasSnapshot() As Boolean\n",
     ),
 ]
 
