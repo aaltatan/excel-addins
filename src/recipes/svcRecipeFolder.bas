@@ -387,6 +387,7 @@ Private Function SaveLog(ByVal book As Workbook, ByVal logRows As Variant, ByVal
     Dim disk As Object
     Dim logPath As String
     Dim newPath As String
+    Dim isWritten As Boolean
     Dim rowIndex As Long
     Dim columnIndex As Variant
 
@@ -420,6 +421,7 @@ Private Function SaveLog(ByVal book As Workbook, ByVal logRows As Variant, ByVal
     logPath = disk.BuildPath(folderPath, LOG_NAME)
     newPath = disk.BuildPath(folderPath, disk.GetTempName & " " & LOG_NAME)
     book.SaveCopyAs newPath
+    isWritten = True
 
     If disk.FileExists(logPath) Then disk.DeleteFile logPath
 
@@ -430,7 +432,12 @@ Private Function SaveLog(ByVal book As Workbook, ByVal logRows As Variant, ByVal
 CleanUp:
     On Error Resume Next
 
-    If newPath <> "" Then disk.DeleteFile newPath
+    ' with the last log gone, this is the only one
+    If isWritten And Not disk.FileExists(logPath) Then
+        SaveLog = SaveLog & " It is in " & newPath & "."
+    ElseIf newPath <> "" Then
+        disk.DeleteFile newPath
+    End If
 
     Exit Function
 

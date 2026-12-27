@@ -138,8 +138,10 @@ Public Function TooLongPath(ByVal outputPath As String) As String
 End Function
 
 ' Array(message, workbook): a new unsaved workbook with the sheet's values and number formats,
-' in the same cells. An empty sheet name means the first worksheet.
-Public Function CopyOfSheet(ByVal filePath As String, ByVal sheetName As String) As Variant
+' in the same cells. An empty sheet name means the first worksheet. sheetNames becomes the list of
+' the file's worksheets (1-based) once the file is open, even if the copy then fails.
+Public Function CopyOfSheet(ByVal filePath As String, ByVal sheetName As String, _
+                            Optional ByRef sheetNames As Variant) As Variant
 
     Dim before As Variant
     Dim original As Workbook
@@ -160,7 +162,10 @@ Public Function CopyOfSheet(ByVal filePath As String, ByVal sheetName As String)
 
     message = svcRecipe.OpenUntrusted(filePath, original)
 
-    If message = "" Then message = CopySheet(original, sheetName, book.Worksheets(1), wasPending)
+    If message = "" Then
+        sheetNames = WorksheetNames(original)
+        message = CopySheet(original, sheetName, book.Worksheets(1), wasPending)
+    End If
 
 Done:
     On Error Resume Next
@@ -186,6 +191,24 @@ Failed:
     message = "The sheet could not be copied: " & Err.Description
 
     Resume Done
+
+End Function
+
+Private Function WorksheetNames(ByVal book As Workbook) As Variant
+
+    Dim names() As String
+    Dim index As Long
+
+    ' a file may hold chart sheets only
+    If book.Worksheets.Count = 0 Then Exit Function
+
+    ReDim names(1 To book.Worksheets.Count)
+
+    For index = 1 To UBound(names)
+        names(index) = book.Worksheets(index).Name
+    Next index
+
+    WorksheetNames = names
 
 End Function
 
@@ -228,6 +251,7 @@ End Function
 
 Private Function CopyCells(ByVal sheet As Worksheet, ByVal target As Worksheet) As String
 
+    ' no DoEvents between these two lines: Excel would paste what another program copied
     sheet.UsedRange.Copy
     target.Range(sheet.UsedRange.Address).PasteSpecial xlPasteValuesAndNumberFormats
 
@@ -1008,7 +1032,7 @@ Private Sub ClearEmptyTexts(ByVal block As Range)
 End Sub
 
 ' The header row as a (1, c) array.
-Private Function HeadersOf(ByVal sheet As Worksheet, ByVal headerRow As Long) As Variant
+Public Function HeadersOf(ByVal sheet As Worksheet, ByVal headerRow As Long) As Variant
 
     HeadersOf = coreRange.ValuesOf(sheet.Cells(headerRow, 1).Resize(1, LastColumnOf(sheet)))
 

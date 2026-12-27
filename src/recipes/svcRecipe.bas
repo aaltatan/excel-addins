@@ -23,9 +23,9 @@ Private Const OPTION2 As Long = 5
 Private Const OPTION3 As Long = 6
 Private Const OPTION4 As Long = 7
 
-Private Const TOOL_NAMES As String = "Clean text|Remove characters|Find and replace|Regex replace|" & _
-                                     "Read text as dates|Date parts|Hijri / Gregorian|Fill blanks down|" & _
-                                     "Delete blank rows|Rename column|Delete column"
+Public Const TOOL_NAMES As String = "Clean text|Remove characters|Find and replace|Regex replace|" & _
+                                    "Read text as dates|Date parts|Hijri / Gregorian|Fill blanks down|" & _
+                                    "Delete blank rows|Rename column|Delete column"
 Private Const STEP_TITLES As String = "Tool|Column|New column|Option 1|Option 2|Option 3|Option 4|Option 5"
 Private Const CLEAN_ACTIONS As String = "spaces|trim|digits|numbers|zeros|hidden"
 Private Const REMOVE_KINDS As String = "digits|letters|symbols|spaces|harakat"
