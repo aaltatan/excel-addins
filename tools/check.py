@@ -1,4 +1,4 @@
-"""Run the cases of tests/<name>/*.py against build/<Title>.xlam: check.py <name> [prefix ...]"""
+"""Run the cases of tests/<name>/*.py against its add-in: check.py <name> [prefix ...]"""
 
 import os
 import runpy
@@ -12,6 +12,9 @@ from pathlib import Path
 import win32process
 
 from build import ADDINS, ROOT, excel
+
+# add-ins without a src folder: the copy in build/ when there is one, else the published file
+PUBLISHED = {"advanced-copy": "Advanced Copy"}
 
 # A VBA dialog never returns, so Excel is ended when one case takes this long.
 TIMEOUT = 180
@@ -44,7 +47,11 @@ def main():
         sys.exit(__doc__)
 
     name, prefixes = sys.argv[1], tuple(sys.argv[2:])
-    path = ROOT / "build" / f"{ADDINS[name]['title']}.xlam"
+    title = PUBLISHED.get(name) or ADDINS[name]["title"]
+    path = ROOT / "build" / f"{title}.xlam"
+
+    if name in PUBLISHED and not path.exists():
+        path = ROOT / "addins" / path.name
 
     if not path.exists():
         sys.exit(f"{path.relative_to(ROOT).as_posix()} does not exist: run tools/build.py {name} first")
