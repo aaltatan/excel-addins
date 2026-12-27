@@ -24,7 +24,8 @@ Private Const NO_SAMPLE As String = "Open a sample first."
 Private Const UNSAVED As String = "The recipe has steps that are not saved. Go on without saving them?"
 Private Const ABOUT_RUN As String = "The results go into a new folder beside the files, as values without formulas. " & _
                                     "The files themselves are not changed."
-Private Const RUNNING As String = "Running. Stop, or Esc, ends the run: the current file is finished first."
+Private Const RUNNING As String = "Running. Stop, or Esc, ends the run: the current file is finished first. " & _
+                                  "Excel can miss an Esc while it opens a file: press it again."
 
 ' the first word of an item is what the recipe holds
 Private Const CLEAN_ITEMS As String = "spaces (runs become one)|trim (both ends)|digits (Arabic to 0-9)|" & _
