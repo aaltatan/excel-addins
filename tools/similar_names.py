@@ -347,10 +347,12 @@ CHANGES = [
     ),
     (
         "coreUndo",
-        "    coreRange.WriteCells block, keptValues, keptChanged, keptFormulaMask\n",
-        "    coreRange.WriteCells block, keptValues, keptChanged, keptFormulaMask\n"
+        "    coreAppState.ResumeScreen\n\n    Forget\n",
+        "    If Not keptRules Is Nothing Then PutRulesBack block\n"
         "\n"
-        "    If Not keptRules Is Nothing Then PutRulesBack block\n",
+        "    coreAppState.ResumeScreen\n"
+        "\n"
+        "    Forget\n",
     ),
     (
         "coreUndo",
@@ -614,12 +616,15 @@ def main():
         shutil.copyfile(PUBLISHED, work)
         book = app.Workbooks.Open(str(work))
 
-        apply_changes(book.VBProject)
-        add_controls(book.VBProject)
-        import_search(app, book.VBProject, tmp)
+        try:
+            apply_changes(book.VBProject)
+            add_controls(book.VBProject)
+            import_search(app, book.VBProject, tmp)
+            book.Save()
 
-        book.Save()
-        book.Close(False)
+        finally:
+            book.Close(False)
+
         shutil.copyfile(work, TARGET)
 
     if "--publish" in sys.argv[1:]:

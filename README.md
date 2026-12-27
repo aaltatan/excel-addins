@@ -22,6 +22,16 @@ plan modes of the Copilot pane).
 Requirements: Excel for Windows (desktop) with macros. The add-ins don't work in Excel for the
 web or on a Mac.
 
+## Find similar names (Advanced Copy)
+
+- **Algorithm:** Similarity takes every name that reaches the minimum score. The others are those of
+  the Search add-in (Keywords, In order, Straight, Whole words, Fuzzy, Exact): they pick the names,
+  and the score only orders them.
+- **Show %** writes the score after the name, with the separator you choose (`name;95%`).
+- **Dropdown in cell** puts the best name in the cell and all of them in its dropdown (`name|95%`).
+  A list holds 253 characters, and no name with a comma, Excel's list separator or a line break, or
+  with `=` first. A message says how many names were left out.
+
 ## Reconciler
 
 - Pick each table with its header row. The amounts are one column, or a Debit and a Credit column.
