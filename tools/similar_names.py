@@ -1,4 +1,8 @@
-"""Put the similar names options into build/Advanced Copy.xlam, from addins/: similar_names.py [--publish]"""
+"""Put the similar names options into build/Advanced Copy.xlam, from addins/.
+
+similar_names.py             builds it, for check.py advanced-copy
+similar_names.py --publish   moves the built (and checked) file to addins/
+"""
 
 import re
 import shutil
@@ -338,17 +342,26 @@ CHANGES = [
         "coreUndo",
         "Private hasKept As Boolean\n",
         "Private hasKept As Boolean\n"
-        "Private keptRules As Collection         ' Nothing: the tool changed no validation\n",
+        "Private keptRules As Collection         ' Nothing: the tool changed no validation\n"
+        "Private rulesSheet As Worksheet         ' a copy of them (CopyRules)\n",
+    ),
+    (
+        "coreUndo",
+        "Public Function UndoLast() As String\n\n    Dim block As Range\n",
+        "Public Function UndoLast() As String\n\n    Dim block As Range\n    Dim lostRules As Long\n",
     ),
     (
         "coreUndo",
         "    keptTool = \"\"\n    hasKept = False\n",
-        "    keptTool = \"\"\n    hasKept = False\n    Set keptRules = Nothing\n",
+        "    keptTool = \"\"\n    hasKept = False\n    Set keptRules = Nothing\n    DropRulesSheet\n",
     ),
     (
         "coreUndo",
         "    coreAppState.ResumeScreen\n\n    Forget\n",
-        "    If Not keptRules Is Nothing Then PutRulesBack block\n"
+        "    If Not keptRules Is Nothing Then lostRules = PutRulesBack(block)\n"
+        "\n"
+        "    If lostRules > 0 Then UndoLast = \"The values are back, but the data validation of \" & lostRules & _\n"
+        "                                      \" cell(s) could not be put back.\"\n"
         "\n"
         "    coreAppState.ResumeScreen\n"
         "\n"
@@ -363,6 +376,8 @@ CHANGES = [
         "\n"
         "    Dim ruled As Range\n"
         "    Dim cell As Range\n"
+        "    Dim rule As Variant\n"
+        "    Dim needsCopy As Boolean\n"
         "\n"
         "    If Not hasKept Then Exit Sub\n"
         "\n"
@@ -381,39 +396,184 @@ CHANGES = [
         "\n"
         "    For Each cell In ruled.Cells\n"
         "\n"
-        "        With cell.Validation\n"
-        "            keptRules.Add Array(cell.Address, .Type, .AlertStyle, .Operator, .Formula1, .Formula2, .IgnoreBlank, _\n"
-        "                                .InCellDropdown, .ShowInput, .ShowError, .InputTitle, .InputMessage, _\n"
-        "                                .ErrorTitle, .ErrorMessage)\n"
-        "        End With\n"
+        "        ' the other cells of a merged one have no validation to read\n"
+        "        If cell.Address = cell.MergeArea.Cells(1).Address Then\n"
+        "            rule = RuleOf(cell)\n"
+        "            keptRules.Add rule\n"
+        "\n"
+        "            If rule(1) <> xlValidateList Or Left$(rule(4), 1) = \"=\" Then needsCopy = True\n"
+        "        End If\n"
         "\n"
         "    Next cell\n"
         "\n"
+        "    If needsCopy Then CopyRules block\n"
+        "\n"
         "End Sub\n"
         "\n"
-        "Private Sub PutRulesBack(ByVal block As Range)\n"
+        "' Excel gives some rules back in a form Validation.Add refuses, so they are copied too: to a\n"
+        "' sheet of this add-in, at the same address, so that relative references stay.\n"
+        "Private Sub CopyRules(ByVal block As Range)\n"
+        "\n"
+        "    Dim wasSaved As Boolean\n"
+        "\n"
+        "    On Error GoTo Failed\n"
+        "\n"
+        "    wasSaved = ThisWorkbook.Saved\n"
+        "    Set rulesSheet = ThisWorkbook.Worksheets.Add\n"
+        "    block.Copy\n"
+        "    rulesSheet.Range(block.Address).PasteSpecial xlPasteValidation\n"
+        "\n"
+        "Failed:\n"
+        "    ' without the copy the rules are added again from their text\n"
+        "    Application.CutCopyMode = False\n"
+        "    ThisWorkbook.Saved = wasSaved\n"
+        "\n"
+        "End Sub\n"
+        "\n"
+        "Private Sub DropRulesSheet()\n"
+        "\n"
+        "    Dim wasSaved As Boolean\n"
+        "    Dim hadAlerts As Boolean\n"
+        "\n"
+        "    If rulesSheet Is Nothing Then Exit Sub\n"
+        "\n"
+        "    wasSaved = ThisWorkbook.Saved\n"
+        "    hadAlerts = Application.DisplayAlerts\n"
+        "    Application.DisplayAlerts = False\n"
+        "\n"
+        "    On Error Resume Next\n"
+        "    rulesSheet.Delete\n"
+        "    On Error GoTo 0\n"
+        "\n"
+        "    Application.DisplayAlerts = hadAlerts\n"
+        "    ThisWorkbook.Saved = wasSaved\n"
+        "    Set rulesSheet = Nothing\n"
+        "\n"
+        "End Sub\n"
+        "\n"
+        "' Address and rule of a cell; type -1 when it has none.\n"
+        "Private Function RuleOf(ByVal cell As Range) As Variant\n"
+        "\n"
+        "    RuleOf = Array(cell.Address, -1, 0, 0, \"\", \"\", True, True, True, True, \"\", \"\", \"\", \"\")\n"
+        "\n"
+        "    On Error GoTo NoRule\n"
+        "\n"
+        "    With cell.Validation\n"
+        "        RuleOf = Array(cell.Address, .Type, .AlertStyle, .Operator, .Formula1, .Formula2, .IgnoreBlank, _\n"
+        "                       .InCellDropdown, .ShowInput, .ShowError, .InputTitle, .InputMessage, _\n"
+        "                       .ErrorTitle, .ErrorMessage)\n"
+        "    End With\n"
+        "\n"
+        "NoRule:\n"
+        "\n"
+        "End Function\n"
+        "\n"
+        "' Puts the kept rules back; returns how many could not be.\n"
+        "Private Function PutRulesBack(ByVal block As Range) As Long\n"
         "\n"
         "    Dim rule As Variant\n"
+        "    Dim cell As Range\n"
+        "    Dim before As Object\n"
+        "\n"
+        "    If TypeName(Selection) = \"Range\" Then Set before = Selection\n"
         "\n"
         "    block.Validation.Delete\n"
         "\n"
         "    For Each rule In keptRules\n"
+        "        Set cell = block.Worksheet.Range(rule(0))\n"
+        "        AddRule cell, rule\n"
         "\n"
-        "        With block.Worksheet.Range(rule(0)).Validation\n"
-        "            .Add rule(1), rule(2), rule(3), rule(4), rule(5)\n"
-        "            .IgnoreBlank = rule(6)\n"
-        "            .InCellDropdown = rule(7)\n"
-        "            .ShowInput = rule(8)\n"
-        "            .ShowError = rule(9)\n"
-        "            .InputTitle = rule(10)\n"
-        "            .InputMessage = rule(11)\n"
-        "            .ErrorTitle = rule(12)\n"
-        "            .ErrorMessage = rule(13)\n"
-        "        End With\n"
+        "        If Not SameRule(RuleOf(cell), rule) Then\n"
+        "\n"
+        "            If Not rulesSheet Is Nothing Then PasteRule cell\n"
+        "\n"
+        "            If Not SameRule(RuleOf(cell), rule) Then\n"
+        "                cell.Validation.Delete\n"
+        "                PutRulesBack = PutRulesBack + 1\n"
+        "            End If\n"
+        "\n"
+        "        End If\n"
         "\n"
         "    Next rule\n"
         "\n"
+        "    ' pasting selects the cell when its sheet is the active one\n"
+        "    If Not before Is Nothing Then\n"
+        "\n"
+        "        If before.Worksheet Is ActiveSheet Then before.Select\n"
+        "    End If\n"
+        "\n"
+        "End Function\n"
+        "\n"
+        "Private Sub AddRule(ByVal cell As Range, ByVal rule As Variant)\n"
+        "\n"
+        "    ' a refused rule is seen by SameRule\n"
+        "    On Error Resume Next\n"
+        "\n"
+        "    With cell.Validation\n"
+        "        .Add rule(1), rule(2), rule(3), CommaForm(rule(4)), CommaForm(rule(5))\n"
+        "        .IgnoreBlank = rule(6)\n"
+        "        .InCellDropdown = rule(7)\n"
+        "        .ShowInput = rule(8)\n"
+        "        .ShowError = rule(9)\n"
+        "        .InputTitle = rule(10)\n"
+        "        .InputMessage = rule(11)\n"
+        "        .ErrorTitle = rule(12)\n"
+        "        .ErrorMessage = rule(13)\n"
+        "    End With\n"
+        "\n"
         "End Sub\n"
+        "\n"
+        "Private Sub PasteRule(ByVal cell As Range)\n"
+        "\n"
+        "    On Error Resume Next\n"
+        "    cell.Validation.Delete\n"
+        "    rulesSheet.Range(cell.Address).Copy\n"
+        "    cell.PasteSpecial xlPasteValidation\n"
+        "    Application.CutCopyMode = False\n"
+        "\n"
+        "End Sub\n"
+        "\n"
+        "Private Function SameRule(ByVal rule As Variant, ByVal other As Variant) As Boolean\n"
+        "\n"
+        "    Dim partIndex As Long\n"
+        "\n"
+        "    For partIndex = 1 To UBound(rule)\n"
+        "\n"
+        "        If rule(partIndex) <> other(partIndex) Then Exit Function\n"
+        "\n"
+        "    Next partIndex\n"
+        "\n"
+        "    SameRule = True\n"
+        "\n"
+        "End Function\n"
+        "\n"
+        "' Validation gives a formula back with Excel's own list separator, but Add takes commas.\n"
+        "Private Function CommaForm(ByVal formulaText As String) As String\n"
+        "\n"
+        "    Dim position As Long\n"
+        "    Dim letter As String\n"
+        "    Dim quote As String\n"
+        "\n"
+        "    CommaForm = formulaText\n"
+        "\n"
+        "    If Left$(formulaText, 1) <> \"=\" Then Exit Function\n"
+        "\n"
+        "    For position = 1 To Len(formulaText)\n"
+        "        letter = Mid$(formulaText, position, 1)\n"
+        "\n"
+        "        If quote <> \"\" Then\n"
+        "\n"
+        "            If letter = quote Then quote = \"\"\n"
+        "\n"
+        "        ElseIf letter = \"\"\"\" Or letter = \"'\" Then\n"
+        "            quote = letter\n"
+        "        ElseIf letter = Application.International(xlListSeparator) Then\n"
+        "            Mid$(CommaForm, position, 1) = \",\"\n"
+        "        End If\n"
+        "\n"
+        "    Next position\n"
+        "\n"
+        "End Function\n"
         "\n"
         "Public Function HasSnapshot() As Boolean\n",
     ),
@@ -605,7 +765,22 @@ def import_search(app, project, folder):
         sys.exit(f"{PUBLISHED.name} already holds svcSearch")
 
 
+def publish():
+    if not TARGET.exists():
+        sys.exit("Build it first, without --publish")
+
+    if PUBLISHED.stat().st_mtime > TARGET.stat().st_mtime:
+        sys.exit(f"{PUBLISHED.name} changed after the build: build and check again")
+
+    shutil.copyfile(TARGET, PUBLISHED)
+    TARGET.unlink()  # else check.py would go on testing it instead of the published file
+    print(f"Published {PUBLISHED}")
+
+
 def main():
+    if "--publish" in sys.argv[1:]:
+        return publish()
+
     TARGET.parent.mkdir(exist_ok=True)
 
     # so that a failed run leaves no older one for check.py to pass
@@ -626,9 +801,6 @@ def main():
             book.Close(False)
 
         shutil.copyfile(work, TARGET)
-
-    if "--publish" in sys.argv[1:]:
-        shutil.copyfile(TARGET, PUBLISHED)
 
     print(f"Built {TARGET}")
 

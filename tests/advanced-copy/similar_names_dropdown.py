@@ -215,6 +215,71 @@ def many(case):
     case.same(items(case, case.ws.Range("B700"))[0], "Ahmad|100%", "undone to the first run")
 
 
+def undo_rules(case):
+    """Rules whose text Excel gives back in the local form (; and local times), or refuses to add again."""
+    ws = case.ws
+    other = ws.Parent.Worksheets.Add(After=ws)
+    other.Name = "Other"
+    ws.Parent.Names.Add("Fruits", "=Other!$A$1:$A$3")
+    ws.Activate()
+    rules = [
+        (CUSTOM, 1, "=IF(D1>1,TRUE,FALSE)"),
+        (CUSTOM, 1, '=OR(D2="a;b",COUNTIF($B$1:$B$9,B2)=1)'),
+        (LIST, 1, "=OFFSET($J$1,0,0,3,1)"),
+        (LIST, 1, "=INDIRECT($D4)"),
+        (LIST, 1, "=Other!$A$1:$A$3"),
+        (LIST, 1, "=IF(Other!$A$1=1,Other!$A$1:$A$2,Other!$A$3)"),
+        (LIST, 1, "=Fruits"),
+        (4, 1, "=DATE(2026,1,2)", "=DATE(2026,3,4)"),
+        (4, 1, "46024", "46085"),
+        (5, 1, "0.25", "0.75"),
+        (2, 1, "0.5", "1.5"),
+        (0, 1),
+        (LIST, 1, f"x{list_separator(case)}y"),
+    ]
+    count = len(rules)
+    case.put("A1", [["Ahmad", f"old {row}"] for row in range(count)])
+    case.put("H1", [["Ahmad"], ["Ahmad Khaled"]])
+    ws.Range("D4").Value = "J1:J2"
+
+    for row, (kind, operator, *formulas) in enumerate(rules, 1):
+        # from outside Excel, Add reads formulas in the local form
+        local = [text.replace(",", list_separator(case)) for text in formulas]
+        ws.Cells(row, 2).Validation.Add(kind, 1, operator, *local)
+        ws.Cells(row, 2).Validation.InputMessage = f"rule {row}"
+
+    ws.Range("D4").Value = None
+
+    def texts():
+        return [None if (rule := rule_of(ws.Cells(row, 2))) is None else (rule.Type, rule.Formula1, rule.Formula2, rule.InputMessage)
+                for row in range(1, count + 1)]
+
+    before = texts()
+    case.same(None in before, False, "every rule is there")
+    ws.Range("A1").Select()
+    case.same(run(case, count, 2, KEYWORDS, separator="|", one_cell=True)[0], "", "written")
+    ws.Range("F9:G10").Select()
+    case.same(case.run("coreUndo.UndoLast"), "", "undo says nothing")
+
+    for row, (got, expected) in enumerate(zip(texts(), before), 1):
+        case.same(got, expected, f"rule {row}")
+
+    case.same(ws.Range("B1").Value, "old 0", "values")
+    case.same(case.app.Selection.Address, "$F$9:$G$10", "the selection stays")
+
+
+def merged(case):
+    case.put("A1", [["Ahmad"], ["Ahmad"], ["Sami"]])
+    case.put("H1", [["Ahmad"], ["Sami"]])
+    case.ws.Range("B1:B2").Merge()
+    case.ws.Range("B1").Validation.Add(LIST, 1, 1, "x")
+
+    case.same(run(case, 3, 2, KEYWORDS, separator="|", one_cell=True)[0], "", "written")
+    case.same([items(case, case.ws.Range(cell)) for cell in ("B1", "B3")], [["Ahmad|100%"], ["Sami|100%"]], "lists")
+    case.same(case.run("coreUndo.UndoLast"), "", "undone")
+    case.same([items(case, case.ws.Range(cell)) for cell in ("B1", "B3")], [["x"], None], "the old ones")
+
+
 CASES = {
     "dropdown/list": listed,
     "dropdown/name only": name_only,
@@ -226,6 +291,8 @@ CASES = {
     "dropdown/run again": run_again,
     "dropdown/protected": protected,
     "dropdown/undo": undo,
+    "dropdown/undo rules": undo_rules,
+    "dropdown/merged": merged,
     "dropdown/undo other tool": undo_other_tool,
     "dropdown/flat leaves": flat_leaves,
     "dropdown/many": many,
