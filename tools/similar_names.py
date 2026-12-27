@@ -415,7 +415,159 @@ CHANGES = [
         "\n"
         "Public Function HasSnapshot() As Boolean\n",
     ),
+    # ---- the form ----
+    (
+        "frmAdvancedCopy",
+        "'==============================================================================\nOption Explicit\n",
+        "'\n"
+        "' CHANGED 2026-12-27 (asked by the user)\n"
+        "'   * Similar names: the algorithm, the score and its separator, and a dropdown in one cell.\n"
+        "'==============================================================================\n"
+        "Option Explicit\n",
+    ),
+    (
+        "frmAdvancedCopy",
+        "    Dim savedTab As Long\n\n    On Error GoTo Failed\n\n    HookKeys\n",
+        "    Dim savedTab As Long\n"
+        "    Dim algorithmIndex As Long\n"
+        "\n"
+        "    On Error GoTo Failed\n"
+        "\n"
+        "    HookKeys\n"
+        "\n"
+        "    cboFuzzyAlgorithm.AddItem \"Similarity\"\n"
+        "\n"
+        "    For algorithmIndex = 0 To svcSearch.ALGORITHM_COUNT - 1\n"
+        "        cboFuzzyAlgorithm.AddItem svcSearch.AlgorithmName(algorithmIndex)\n"
+        "    Next algorithmIndex\n"
+        "\n"
+        "    cboFuzzyAlgorithm.ListIndex = 0\n",
+    ),
+    (
+        "frmAdvancedCopy",
+        "Public Sub btnFuzzy_Click()\n",
+        "' The list begins with Similarity (svcLookup.ALGO_SIMILARITY, -1), then svcSearch's algorithms.\n"
+        "Private Sub cboFuzzyAlgorithm_Change()\n"
+        "\n"
+        "    Dim bySimilarity As Boolean\n"
+        "\n"
+        "    bySimilarity = (cboFuzzyAlgorithm.ListIndex <= 0)\n"
+        "    lblFuzzyScore.Enabled = bySimilarity\n"
+        "    txtFuzzyScore.Enabled = bySimilarity\n"
+        "    chkFuzzyEveryLetter.Enabled = bySimilarity\n"
+        "\n"
+        "    If bySimilarity Then\n"
+        "        cboFuzzyAlgorithm.ControlTipText = \"Every name that is alike enough: the minimum score.\"\n"
+        "    Else\n"
+        "        cboFuzzyAlgorithm.ControlTipText = Replace(svcSearch.AlgorithmHelp(cboFuzzyAlgorithm.ListIndex - 1), _\n"
+        "                                                   \" !word leaves a word out.\", \"\") & \" The score only orders the names.\"\n"
+        "    End If\n"
+        "\n"
+        "End Sub\n"
+        "\n"
+        "Private Sub chkFuzzyShowScore_Change()\n"
+        "\n"
+        "    lblFuzzySeparator.Enabled = chkFuzzyShowScore.Value\n"
+        "    txtFuzzySeparator.Enabled = chkFuzzyShowScore.Value\n"
+        "\n"
+        "End Sub\n"
+        "\n"
+        "' Excel can split the items of a dropdown at \";\", and a dropdown of one name is of no use.\n"
+        "Private Sub chkFuzzyDropdown_Change()\n"
+        "\n"
+        "    If chkFuzzyDropdown.Value Then\n"
+        "\n"
+        "        If txtFuzzySeparator.Text = \";\" Then txtFuzzySeparator.Text = \"|\"\n"
+        "\n"
+        "        If txtFuzzyBest.Text = \"1\" Then txtFuzzyBest.Text = \"5\"\n"
+        "\n"
+        "    ElseIf txtFuzzySeparator.Text = \"|\" Then\n"
+        "        txtFuzzySeparator.Text = \";\"\n"
+        "    End If\n"
+        "\n"
+        "End Sub\n"
+        "\n"
+        "Public Sub btnFuzzy_Click()\n",
+    ),
+    (
+        "frmAdvancedCopy",
+        "    Dim everyLetter As Boolean\n\n    On Error GoTo Failed\n\n    If Not StartTool(True) Then Exit Sub\n\n"
+        "    If Not IsNumeric(txtFuzzyScore.Text) Or Not IsWholeNumber(txtFuzzyBest.Text) Then\n",
+        "    Dim everyLetter As Boolean\n"
+        "    Dim algorithmIndex As Long\n"
+        "    Dim showScore As Boolean\n"
+        "    Dim separator As String\n"
+        "    Dim inOneCell As Boolean\n"
+        "\n"
+        "    On Error GoTo Failed\n"
+        "\n"
+        "    If Not StartTool(True) Then Exit Sub\n"
+        "\n"
+        "    algorithmIndex = cboFuzzyAlgorithm.ListIndex - 1\n"
+        "    showScore = chkFuzzyShowScore.Value\n"
+        "    separator = txtFuzzySeparator.Text\n"
+        "    inOneCell = chkFuzzyDropdown.Value\n"
+        "\n"
+        "    ' the other algorithms don't use the minimum score\n"
+        "    If (txtFuzzyScore.Enabled And Not IsNumeric(txtFuzzyScore.Text)) Or Not IsWholeNumber(txtFuzzyBest.Text) Then\n",
+    ),
+    (
+        "frmAdvancedCopy",
+        "    threshold = CDbl(txtFuzzyScore.Text) / 100\n",
+        "    If txtFuzzyScore.Enabled Then threshold = CDbl(txtFuzzyScore.Text) / 100\n\n",
+    ),
+    (
+        "frmAdvancedCopy",
+        "svcLookup.FuzzyMatch(toolRange, names, threshold, bestCount, useSettings, everyLetter)\n",
+        "svcLookup.FuzzyMatch(toolRange, names, threshold, bestCount, useSettings, everyLetter, _\n"
+        "                                               algorithmIndex, showScore, separator, inOneCell)\n",
+    ),
 ]
+
+# (kind, name, row under the button's, left, width, height, caption or text, tip)
+ROW = 17
+CONTROLS = [
+    ("Label", "lblFuzzyAlgorithm", 1, 232, 50, 13, "Algorithm", ""),
+    ("ComboBox", "cboFuzzyAlgorithm", 1, 283, 143, 17, "", ""),
+    ("CheckBox", "chkFuzzyShowScore", 2, 140, 83, 16, "Show %", "Write the score after the name"),
+    ("Label", "lblFuzzySeparator", 2, 232, 50, 13, "Separator", ""),
+    ("TextBox", "txtFuzzySeparator", 2, 283, 40, 17, ";", "Between the name and the score"),
+    ("CheckBox", "chkFuzzyDropdown", 2, 330, 96, 16, "Dropdown in cell", "All the names in one cell, as a dropdown"),
+]
+ADDED_HEIGHT = 19
+
+
+def add_controls(project):
+    """One more row under the similar names tool; everything below moves down by the same amount."""
+    page = project.VBComponents("frmAdvancedCopy").Designer.Controls("mpTabs").Pages("pgLookups")
+    controls = {control.Name: control for control in page.Controls}
+    first_row, below = controls["btnFuzzy"].Top, controls["sepIndex"].Top
+    like = controls["chkFuzzyEveryLetter"]
+    tab_index = like.TabIndex
+
+    for control in controls.values():
+        if control.Top >= below - 1:
+            control.Top += ADDED_HEIGHT
+
+    for kind, name, row, left, width, height, text, tip in CONTROLS:
+        control = page.Controls.Add(f"Forms.{kind}.1", name, True)
+        control.Left, control.Width, control.Height = left, width, height
+        control.Top = first_row + row * ROW + (3 if kind == "Label" else 0)
+        control.Font.Name, control.Font.Size = like.Font.Name, like.Font.Size
+        control.ControlTipText = tip
+        tab_index += 1
+        control.TabIndex = tab_index
+
+        if kind == "ComboBox":
+            control.Style = 2  # a list to choose from, no typing
+
+        elif kind == "TextBox":
+            control.Value = text
+
+        else:
+            control.Caption = text
+
+    page.Controls("chkFuzzyShowScore").Value = True
 
 
 def apply_changes(project):
@@ -463,6 +615,7 @@ def main():
         book = app.Workbooks.Open(str(work))
 
         apply_changes(book.VBProject)
+        add_controls(book.VBProject)
         import_search(app, book.VBProject, tmp)
 
         book.Save()
