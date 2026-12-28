@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Advanced Copy**
+  - Copy into a table: several columns at once into an Excel table, matched by a key. If one record is
+    not found, nothing is written.
+
 ## 1.1.0 (2026-12-27)
 
 ### Added

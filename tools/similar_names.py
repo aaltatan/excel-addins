@@ -732,11 +732,11 @@ def add_controls(project):
     page.Controls("chkFuzzyShowScore").Value = True
 
 
-def apply_changes(project):
+def apply_changes(project, changes=CHANGES):
     """Only pieces of text are replaced, so that other changes to the add-in stay."""
     codes = {}
 
-    for module, old, new in CHANGES:
+    for module, old, new in changes:
         if module not in codes:
             code = project.VBComponents(module).CodeModule
             codes[module] = code.Lines(1, code.CountOfLines).replace("\r\n", "\n")
