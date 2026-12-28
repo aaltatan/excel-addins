@@ -40,7 +40,8 @@ web or on a Mac.
   date. The tolerances for amounts and dates are yours to set.
 - **Suggested:** everything less certain: several candidates, different references, no dates, or one
   row against a group of rows. The add-in never settles these for you.
-- The report also lists the rows left over (Unmatched) and those without a usable amount (Skipped).
+- The report also lists the rows left over (Unmatched) and those without a usable amount (Skipped). A
+  range picked without its header shows its first row there too, as "Read as the header".
 - Rows hidden by a filter are read too.
 - **Esc** or **Cancel** stops a run, and no report is made.
 - The report is a new workbook that is not saved yet, and your two tables don't change.

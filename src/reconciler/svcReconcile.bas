@@ -59,7 +59,7 @@ Private Type Candidate
     rowIndex As Long
     difference As Currency
     daysApart As Double
-    similarity As Double            ' -1 until a tie needs it
+    similarity As Double            ' -1 until a tie needs it, 0 when descriptions are not compared
 End Type
 
 Private Type MemberList
