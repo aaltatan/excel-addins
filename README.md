@@ -36,8 +36,9 @@ Copies several columns at once into an Excel table, on the rows with the same ke
 
 1. Select the source cells with their header row, or one cell of the block. Hidden rows are copied too.
 2. **Lookups › Copy into a table**: choose the table, and the key column on both sides.
-3. Columns with the same header are linked already, except those that hold formulas. Click a line to
-   change what it takes, and what a filled cell does: Replace, Sum, Join or Keep.
+3. Nothing is linked at first. Click the line of each column you want to fill, and choose what it takes
+   and what a filled cell does: Replace, Sum, Join or Keep. One column is enough; the others are not
+   touched.
 
 If one record is not in the table, nothing is written and the missing records are listed. **Leave it
 out, copy the rest** copies the others. Keys must be exactly the same, and Ctrl+Z undoes the copy.

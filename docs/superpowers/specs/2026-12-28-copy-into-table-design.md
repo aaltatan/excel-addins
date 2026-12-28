@@ -20,23 +20,24 @@ source in another workbook, and saved maps. "From / to a table" stays as it is.
 
 | Approach | Good | Costs |
 |---|---|---|
-| **New window with a map list (decided)** | Shows every target column, links same names, suits wide tables | One new form |
+| **New window with a map list (decided)** | Shows every target column, suits wide tables | One new form |
 | Fixed rows on the Lookups tab | No extra window | About 6 columns, on a busy tab |
 | Map typed as text | Least code | Exact names must be typed |
 
 ## The window
 
-A new button on the Lookups tab, **Copy into a table**, under "From / to a table", opens it.
+A new button on the Lookups tab, **Copy into a table**, opens it. It has a row of its own at the end,
+so that it does not look like a part of "From / to a table" (decided after trying it).
 
 - **Source:** the selected cells, first row = headers. With one cell selected, the Excel table around
   it, else the block of filled cells around it (my call). The window shows the address.
 - **Target:** an Excel table of the active workbook, by sheet and table name.
-- **Key (decided: one column):** a target column = a source column. Starts on the first header that
-  both have.
+- **Key (decided: one column):** a target column = a source column. Both start empty (my call, as
+  the map does).
 - **Map:** one line per target column except the key: its name, the source column, and what a filled
   cell does. Click a line, then change it in the two lists below.
-- **Linked at the start:** columns with the same header, except target columns that hold formulas, so
-  that a calculated column is not overwritten by accident (my call).
+- **Linked at the start (decided after trying it):** nothing, also when the headers are the same. The
+  user links column by column, and may copy only one.
 - **When filled, per column (decided):** Replace (default), Sum, Join, Keep. One join separator for
   all columns, `, ` at first; `\n` is a new line.
 - **Record not found (decided):** Cancel everything (default), or Skip it and copy the rest.

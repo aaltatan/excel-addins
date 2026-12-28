@@ -74,24 +74,69 @@ def import_module(project, path, folder):
         sys.exit(f"{PUBLISHED.name} already holds {path.stem}")
 
 
-def add_window(project):
-    """The form, and its button in the free place under "From / to a table"."""
-    add_form(project, SOURCE / "frmTransfer.json")
+def remove_older(project):
+    """The parts of an earlier build of this tool. True when there was one."""
+    if "svcTransfer" not in [component.Name for component in project.VBComponents]:
+        return False
+
+    for name in ("svcTransfer", "frmTransfer"):
+        component = project.VBComponents(name)
+
+        # the name stays taken until the file is saved
+        component.Name = name + "Old"
+        project.VBComponents.Remove(component)
+
     page = project.VBComponents("frmAdvancedCopy").Designer.Controls("mpTabs").Pages("pgLookups")
-    like = page.Controls("btnFromTo")
+
+    for name in [control.Name for control in page.Controls]:
+        if name in ("btnTransfer", "sepTransfer"):
+            page.Controls.Remove(name)
+
+    return True
+
+
+def add_window(project):
+    """The form, and its button in a row of its own at the end of the Lookups tab."""
+    add_form(project, SOURCE / "frmTransfer.json")
+    main_form = project.VBComponents("frmAdvancedCopy")
+    tabs = main_form.Designer.Controls("mpTabs")
+    page = tabs.Pages("pgLookups")
+    like, like_line = page.Controls("btnFromTo"), page.Controls("sepFromTo")
 
     for control in project.VBComponents("frmTransfer").Designer.Controls:
         control.Font.Name, control.Font.Size = like.Font.Name, like.Font.Size
 
+    end = max(control.Top + control.Height for control in page.Controls)
+    last_tab = max(control.TabIndex for control in page.Controls)
+
+    line = page.Controls.Add("Forms.Label.1", "sepTransfer", True)
+    line.Left, line.Top, line.Width, line.Height = like_line.Left, end + 3, like_line.Width, like_line.Height
+    line.Caption = ""
+    line.BackColor, line.BackStyle = like_line.BackColor, like_line.BackStyle
+    line.BorderStyle, line.SpecialEffect = like_line.BorderStyle, like_line.SpecialEffect
+    line.TabIndex = last_tab + 1
+
     button = page.Controls.Add("Forms.CommandButton.1", "btnTransfer", True)
-    button.Left, button.Top, button.Width, button.Height = like.Left, like.Top + 19, like.Width, like.Height
+    button.Left, button.Top, button.Width, button.Height = like.Left, end + 7, like.Width, like.Height
     button.Font.Name, button.Font.Size = like.Font.Name, like.Font.Size
     button.Caption = "Copy into a table..."
     button.ControlTipText = (
         "Copies columns of the selected cells (with their header row) into a table, on the rows with the same key. "
-        "Opens a window to link the columns; the lists beside this button are not used."
+        "Opens a window to link the columns."
     )
-    button.TabIndex = like.TabIndex + 1
+    button.TabIndex = last_tab + 2
+
+    # 21 for the tab strip and the borders, 6 more or the tab shows scroll bars (MeasureDesign)
+    grow = button.Top + button.Height + 27 - tabs.Height
+
+    if grow > 0:
+        below = [c for c in main_form.Designer.Controls if c.Parent.Name == "frmAdvancedCopy" and c.Top >= tabs.Top + tabs.Height - 1]
+
+        for control in below:
+            control.Top += grow
+
+        tabs.Height += grow
+        main_form.Properties("Height").Value += grow
 
 
 def main():
@@ -109,7 +154,9 @@ def main():
         book = app.Workbooks.Open(str(work))
 
         try:
-            apply_changes(book.VBProject, CHANGES)
+            if not remove_older(book.VBProject):
+                apply_changes(book.VBProject, CHANGES)
+
             import_module(book.VBProject, SOURCE / "svcTransfer.bas", tmp)
             add_window(book.VBProject)
             book.Save()

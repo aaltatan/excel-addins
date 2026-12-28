@@ -2,8 +2,8 @@
 ' frmTransfer - the window of Copy into a table: which table, which key, and what
 ' each table column takes from the source. svcTransfer does the copy.
 '
-' Opened by frmAdvancedCopy (btnTransfer): Prepare, then Show. Columns with the same
-' header start linked, except table columns that hold formulas. A copy that was
+' Opened by frmAdvancedCopy (btnTransfer): Prepare, then Show. The keys and the map start
+' empty: the user links each column, also when the headers are the same. A copy that was
 ' cancelled leaves the window open, so the map is not lost.
 '==============================================================================
 Option Explicit
@@ -129,12 +129,11 @@ Failed:
 
 End Sub
 
-' A new table: links the columns with the same header and starts on the first pair as the key.
+' A new table: no key, and nothing linked.
 Private Sub cboTable_Change()
 
     Dim target As ListObject
     Dim index As Long
-    Dim keyIndex As Long
 
     On Error GoTo Failed
 
@@ -147,22 +146,13 @@ Private Sub cboTable_Change()
     If Not target Is Nothing Then
         ReDim takesFrom(0 To target.ListColumns.Count - 1)
         ReDim filledRules(0 To target.ListColumns.Count - 1)
-        keyIndex = -1
 
         For index = 0 To UBound(takesFrom)
             cboTargetKey.AddItem target.ListColumns(index + 1).Name
-            takesFrom(index) = SourceColumnNamed(target.ListColumns(index + 1).Name)
+            takesFrom(index) = 0
             filledRules(index) = svcTransfer.WHEN_REPLACE
-
-            If keyIndex < 0 And takesFrom(index) > 0 Then
-                keyIndex = index
-                cboSourceKey.ListIndex = takesFrom(index) - 1
-            End If
-
-            If HoldsFormulas(target.ListColumns(index + 1)) Then takesFrom(index) = 0
         Next index
 
-        cboTargetKey.ListIndex = keyIndex
     End If
 
     filling = False
@@ -181,38 +171,6 @@ Private Sub cboTargetKey_Change()
     If Not filling Then ShowMap
 
 End Sub
-
-' The source column (1-based) with this header, else 0.
-Private Function SourceColumnNamed(ByVal header As String) As Long
-
-    Dim index As Long
-
-    For index = 0 To UBound(sourceHeaders)
-
-        If StrComp(sourceHeaders(index), Trim$(header), vbTextCompare) = 0 Then
-            SourceColumnNamed = index + 1
-
-            Exit Function
-        End If
-
-    Next index
-
-End Function
-
-Private Function HoldsFormulas(ByVal tableColumn As ListColumn) As Boolean
-
-    Dim found As Variant
-
-    If tableColumn.DataBodyRange Is Nothing Then Exit Function
-
-    found = tableColumn.DataBodyRange.HasFormula
-
-    ' Null: some cells hold one
-    If IsNull(found) Then found = True
-
-    HoldsFormulas = found
-
-End Function
 
 '------------------------------------------------------------------------------
 ' The map
