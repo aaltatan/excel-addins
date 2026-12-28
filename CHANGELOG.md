@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 (not released yet)
+## 1.2.0 (2026-12-28)
 
 ### Added
 
@@ -10,6 +10,15 @@
 - **Recipes** (new add-in, Ctrl+Shift+E): save the cleaning steps of a file that comes every month, then
   run them on new files or a whole folder. The original files don't change, and a log says what happened
   to each file.
+- **Advanced Copy**
+  - Copy into a table: several columns at once into an Excel table, matched by a key. If one record is
+    not found, nothing is written.
+  - A key for every button, shown under it with a short note.
+
+### Changed
+
+- **Advanced Copy:** the options of all the tools line up on one grid. In Regex, the pattern is above the
+  three buttons it is for, and With is under Regex: replace only. The window opens once at its new size.
 
 ## 1.1.0 (2026-12-27)
 

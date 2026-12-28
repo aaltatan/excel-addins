@@ -23,6 +23,11 @@ plan modes of the Copilot pane).
 Requirements: Excel for Windows (desktop) with macros. The add-ins don't work in Excel for the
 web or on a Mac. Recipes needs Excel 2013 or later.
 
+## Keys (Advanced Copy)
+
+Every button has a key, shown in brackets under it: `[C]` copies, `[Shift+T]` opens Copy into a table. The
+keys work on every tab, except while you type in a box: press Tab to leave the box first.
+
 ## Find similar names (Advanced Copy)
 
 - **Algorithm:** Similarity takes every name that reaches the minimum score. The others are those of
@@ -32,6 +37,19 @@ web or on a Mac. Recipes needs Excel 2013 or later.
 - **Dropdown in cell** puts the best name in the cell and all of them in its dropdown (`name|95%`).
   A list holds 253 characters, and no name with a comma, Excel's list separator or a line break, or
   with `=` first. A message says how many names were left out.
+
+## Copy into a table (Advanced Copy)
+
+Copies several columns at once into an Excel table, on the rows with the same key.
+
+1. Select the source cells with their header row, or one cell of the block. Hidden rows are copied too.
+2. **Lookups › Copy into a table**: choose the table, and the key column on both sides.
+3. Nothing is linked at first. Click the line of each column you want to fill, and choose what it takes
+   and what a filled cell does: Replace, Sum, Join or Keep. One column is enough; the others are not
+   touched.
+
+If one record is not in the table, nothing is written and the missing records are listed. **Leave it
+out, copy the rest** copies the others. Keys must be exactly the same, and Ctrl+Z undoes the copy.
 
 ## Reconciler
 
