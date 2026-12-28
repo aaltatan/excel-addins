@@ -68,6 +68,38 @@ def reference_amount_differs(t):
     )
 
 
+PASSED_OVER = "Its amount fitted a row of A in Suggested, but it was not among that row's closest three"
+
+
+def unmatched_notes(t, a, b, **settings):
+    return [(row[2], row[3], row[5]) for row in reconcile(t, a, b, **settings) if row[0] == "Unmatched"]
+
+
+def passed_over(t):
+    t.same(unmatched_notes(t, ONE * 10, ONE * 10), [("B", row, PASSED_OVER) for row in range(4, 11)], "ten equal rows")
+    t.same(
+        unmatched_notes(t, ONE, [*ONE * 3, (100.01, DAY), (100.02, DAY)], amount=0.01),
+        [("B", 4, PASSED_OVER), ("B", 5, "")],
+        "with a tolerance",
+    )
+    t.same(
+        unmatched_notes(t, [*ONE, (7, DAY, "R1")], [*ONE * 3, (100, DAY, "R1")]),
+        [("A", 2, "Same reference, different amount"), ("B", 4, f"Same reference, different amount. {PASSED_OVER}")],
+        "with another note",
+    )
+
+
+def many_candidates(t):
+    """Row 40 has the same description, row 45 the same date."""
+    for count, closest in ((50, [45, 40, 1]), (51, [45, 1, 2])):
+        rows = [(100, DAY + 1, "", "Rent")] * count
+        rows[39] = (100, DAY + 1, "", "Water bill")
+        rows[44] = (100, DAY, "", "Rent")
+        results = found(t, [(100, DAY, "", "Water bill")], rows)
+
+        t.same([row[3] for row in results if row[0] == "Suggested"], [[row] for row in closest], f"{count} candidates")
+
+
 def error_row(t):
     results = t.run("svcReconcile.Reconcile", rows_of([("abc", 46000)]), NONE, [0, 3, 5, False, 10, 10])
 
@@ -187,6 +219,8 @@ CASES = {
         [(100, DAY, "", text) for text in ("Rent", "Water", "Water bil", "Fee", "Water bill")],
         [*[suggested(SEVERAL, b=row) for row in (5, 3, 2)], left(b=1), left(b=4)],
     ),
+    "match/passed over": passed_over,
+    "match/many candidates": many_candidates,
     "match/error row": error_row,
     "match/conservation catches a lost row": conservation_catches,
 }

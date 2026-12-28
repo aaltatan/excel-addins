@@ -545,7 +545,7 @@ def messages_of_a_run(t):
 
 
 def stopped_by_the_form(t):
-    """Esc can reach the form instead of VBA: then Cancel is clicked. The close box does the same."""
+    """Esc clicks Cancel. The close box does the same."""
     every_row = (
         "svcReconcile", "Private Const PROGRESS_EVERY As Double = 0.2     ' seconds",
         "Private Const PROGRESS_EVERY As Double = -1",

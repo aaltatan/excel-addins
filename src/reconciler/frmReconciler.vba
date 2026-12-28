@@ -54,7 +54,7 @@ Private Sub UserForm_Initialize()
     txtLargestGroup.Value = CStr(coreMemory.SavedNumber("LargestGroup", 5))
     optOpposite.Value = (coreMemory.SavedNumber("OppositeSigns", 0) = 1)
 
-    ' Esc closes the form, or stops the run when it reaches the form and not VBA
+    ' Esc closes the form, or stops the run
     btnCancel.Cancel = True
 
 End Sub
@@ -227,6 +227,7 @@ Public Function TakeRange(ByVal side As String, ByVal picked As Range) As String
             For columnIndex = 1 To UBound(columnNames)
 
                 If columnNames(columnIndex) = wanted Then .ListIndex = columnIndex
+
             Next columnIndex
 
         End With
@@ -244,7 +245,6 @@ Public Function TakeRange(ByVal side As String, ByVal picked As Range) As String
                    picked.Worksheet.Parent.Name
         .ControlTipText = .Caption
     End With
-
 
 End Function
 

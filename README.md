@@ -41,9 +41,13 @@ web or on a Mac.
 - **Suggested:** everything less certain: several candidates, different references, no dates, or one
   row against a group of rows. The add-in never settles these for you.
 - The report also lists the rows left over (Unmatched) and those without a usable amount (Skipped).
+- Rows hidden by a filter are read too.
+- **Esc** or **Cancel** stops a run, and no report is made.
 - The report is a new workbook that is not saved yet, and your two tables don't change.
 - To accept suggestions, type Yes beside them in the report and press Ctrl+Shift+M there again. Notes
   typed beside a suggestion go away with it.
+- Applied suggestions can't be undone with Ctrl+Z.
+- Rows left over after you accept suggestions can be reconciled again, or paired by hand.
 - Suggestions can't be applied while a sheet of the report holds an Excel table, or merged cells where
   the add-in writes. Convert the table to a range, or unmerge the cells, first.
 

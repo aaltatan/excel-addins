@@ -429,6 +429,33 @@ def warnings(t):
     t.same({r[1]: r[6] or "Many to one" for r in rows_of(report, "Unmatched")[1:] if r[0] == "A"}, warned, "notes")
 
 
+def notes_stay(t):
+    """The notes of rows that were Unmatched before, and a number read as the header, are left as they are."""
+    report = reconcile(t, [row(100)] * 2, [row(100)] * 5)
+    before = rows_of(report, "Unmatched")
+
+    t.same(["closest three" in cells[6] for cells in before[1:]], [True, True], "notes")
+
+    accept(report, 1)
+    decide(t, report)
+
+    t.same(rows_of(report, "Unmatched"), before, "unmatched")
+
+    for address in ("A1", "H1"):
+        t.put(address, [row(5, None), row(7, None)])
+
+    ranges = t.ws.Range("A1:F2"), t.ws.Range("H1:M2")
+    columns, settings = REPORT["AMOUNT"], REPORT["SETTINGS"]
+    t.same(t.run("svcReconcileReport.ReconcileRanges", ranges[0], columns, ranges[1], columns, settings), "", "message")
+    report = t.app.ActiveWorkbook
+    skipped = rows_of(report, "Skipped")
+
+    accept(report, 1)
+    t.same(t.run("svcReconcileDecisions.ApplyDecisions", report), "", "header skipped")
+    t.same(rows_of(report, "Skipped"), skipped, "skipped")
+    t.same(rows_of(report, "Summary")[4:6], [["Total", 1, 1, 7, 7], ["Skipped", 1, 1, None, None]], "summary")
+
+
 def users_additions(t):
     """Fills, notes beside the rows and the active sheet stay as they are."""
     report = two_pairs(t)
@@ -637,6 +664,14 @@ def failures(t):
             )
             t.same(contents(report), before, f"{label}, contents")
 
+        # a real Esc must not break the run off halfway, with events off
+        t.same(
+            probe(report, change=("svcReconcileDecisions", "message = Decide(report, state)",
+                                  'message = "key " & Application.EnableCancelKey')),
+            ("key 0", *state),
+            "cancel key during the run",
+        )
+
         t.same(probe(report), ("", *state), "finished")
         every_row_once(t, report, "finished")
         t.same(places(report, "Suggested", (1, 3, 4, 11, 12)), [(4, "A", 3, "004", 6), (4, "B", 4, "007", 8)], "left")
@@ -668,6 +703,7 @@ CASES = {
     "accept/totals": totals,
     "accept/past 15 digits": past_15_digits,
     "accept/warnings": warnings,
+    "accept/notes stay": notes_stay,
     "accept/user's additions": users_additions,
     "accept/refuses": refuses,
     "accept/group member deleted": group_member_deleted,

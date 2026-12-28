@@ -13,6 +13,7 @@ Private Const DAY_AFTER_LAST As Double = 2958466
 Private Const DAYS_TO_1904 As Long = 1462
 
 Public Const SEVERAL_AREAS As String = "Choose one block of cells, not several."
+Public Const READ_AS_HEADER As String = "Read as the header"
 
 ' The rows of the source that are read: its first row holds the headers, blank or not (in whole
 ' columns, the first used row), and the last used row is the last.
@@ -45,7 +46,8 @@ End Function
 ' result:  Array(message, rows (n, 5), skipped (k, 3), rows whose date could not be read)
 '          rows:    source row, amount, date serial or Empty, reference, description
 '          skipped: source row, value, reason
-'          Both are Empty when they have no rows. A blank row is in neither
+'          Both are Empty when they have no rows. A blank row is in neither. The header row
+'          is in skipped when it holds an amount: the range was picked without its header
 Public Function ReadTable(ByVal source As Range, ByVal columns As Variant) As Variant
 
     Dim block As Range
@@ -54,6 +56,7 @@ Public Function ReadTable(ByVal source As Range, ByVal columns As Variant) As Va
     Dim rowValues(0 To 4) As Variant
     Dim tableRows As Collection
     Dim skippedRows As Collection
+    Dim headerCount As Long         ' 1 when the header row is in skippedRows
     Dim rowCount As Long
     Dim rowIndex As Long
     Dim place As Long
@@ -93,6 +96,19 @@ Public Function ReadTable(ByVal source As Range, ByVal columns As Variant) As Va
 
     Next place
 
+    For place = 0 To 1
+
+        If given(place) > 0 And headerCount = 0 Then
+
+            If SkipReason(columnValues(place)(1, 1), Empty, amount, skippedValue) = "" Then
+                skippedRows.Add Array(block.Row, columnValues(place)(1, 1), READ_AS_HEADER)
+                headerCount = 1
+            End If
+
+        End If
+
+    Next place
+
     For rowIndex = 2 To rowCount
         hasContent = False
 
@@ -129,7 +145,7 @@ Public Function ReadTable(ByVal source As Range, ByVal columns As Variant) As Va
 
     Next rowIndex
 
-    If tableRows.Count + skippedRows.Count = 0 Then
+    If tableRows.Count + skippedRows.Count = headerCount Then
         ReadTable = Array("The table holds no rows under its header.", Empty, Empty, 0)
 
     Else

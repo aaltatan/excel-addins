@@ -52,7 +52,7 @@ Public Function ReconcileRanges(ByVal rangeA As Range, ByVal columnsA As Variant
     eventsEnabled = Application.EnableEvents
     statusText = Application.StatusBar
 
-    ' Esc works only while Reconcile runs, which is the long part
+    ' Esc reaches the form, which stops Reconcile, the long part: here it could leave events off
     Application.EnableCancelKey = xlDisabled
 
     ' not coreAppState.PauseScreen: setting Calculation marks the source workbook as changed
@@ -164,7 +164,12 @@ Private Function TotalError(ByVal side As String, ByVal reportTotal As Currency,
     Set skippedRows = CreateObject("Scripting.Dictionary")
 
     For rowIndex = 1 To RowCountOf(skipped)
-        skippedRows(CLng(skipped(rowIndex, 1))) = True
+
+        ' which row is the header is worked out here, not taken from ReadTable
+        If skipped(rowIndex, 3) <> svcReconcileInput.READ_AS_HEADER Then
+            skippedRows(CLng(skipped(rowIndex, 1))) = True
+        End If
+
     Next rowIndex
 
     headerRow = source.Row

@@ -105,12 +105,9 @@ Public Function Probe(ByVal rowsA As Variant, ByVal rowsB As Variant, ByVal sett
 
     Dim results As Variant
 
-    Application.EnableCancelKey = xlDisabled
-
     results = svcReconcile.Reconcile(rowsA, rowsB, settings)
 
-    Probe = Array(UBound(results, 1), results(1, 1), results(1, 6), Application.EnableCancelKey, _
-                  CStr(Application.StatusBar))
+    Probe = Array(UBound(results, 1), results(1, 1), results(1, 6), CStr(Application.StatusBar))
 
 End Function
 """
@@ -120,7 +117,7 @@ BY_THE_CLOCK = "Private Const PROGRESS_EVERY As Double = 0.2     ' seconds"
 
 
 def esc_stops(t):
-    """A key can only be pressed for the whole desktop, so a copy of the add-in raises what Esc does, error 18."""
+    """A key can only be pressed for the whole desktop, so a copy of the add-in sets what the form sets on Esc."""
     path = t.tmp / "Esc.xlam"
     t.app.Workbooks(t.addin_name).SaveCopyAs(str(path))
     copy = t.app.Workbooks.Open(str(path))
@@ -140,14 +137,13 @@ def esc_stops(t):
         def probe(rows):
             return t.app.Run(f"'{copy.Name}'!Probe", rows, b, [0, 3, 5, False, 10, 10000])
 
-        # the cancel key is xlDisabled (0) before, so 0 after it means put back
-        t.same(probe(a), (200, "Unmatched", "", 0, "FALSE"), "finished")
-        t.same(probe(rows_of([("abc", DAY)])), (1, "Error", "Type mismatch", 0, "FALSE"), "failed")
+        t.same(probe(a), (200, "Unmatched", "", "FALSE"), "finished")
+        t.same(probe(rows_of([("abc", DAY)])), (1, "Error", "Type mismatch", "FALSE"), "failed")
 
         for stage in ("references", "amounts and dates", "one to many", "many to one"):
-            code.ReplaceLine(line, f'If stage = "{stage}" Then Err.Raise 18')
+            code.ReplaceLine(line, f'If stage = "{stage}" Then stopRequested = True')
 
-            t.same(probe(a), (1, "Error", "Stopped with Esc.", 0, "FALSE"), stage)
+            t.same(probe(a), (1, "Error", "Stopped with Esc.", "FALSE"), stage)
 
     finally:
         copy.Close(False)
