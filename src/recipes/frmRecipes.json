@@ -34,8 +34,10 @@
         {"type": "Label", "name": "lblSteps", "caption": "Steps", "left": 14, "top": 191, "width": 56, "height": 12},
         {"type": "ListBox", "name": "lstSteps", "left": 72, "top": 188, "width": 326, "height": 66},
         {"type": "Label", "name": "lblResult", "left": 72, "top": 257, "width": 326, "height": 24},
-        {"type": "CommandButton", "name": "btnRemoveLast", "caption": "Remove last", "left": 72, "top": 284, "width": 92, "height": 20, "tip": "Takes the last step away: opens the sample again and runs the other steps"},
-        {"type": "CommandButton", "name": "btnSave", "caption": "Save recipe", "left": 170, "top": 284, "width": 92, "height": 20},
+        {"type": "Label", "name": "lblName", "caption": "Name", "left": 14, "top": 287, "width": 56, "height": 12},
+        {"type": "TextBox", "name": "txtName", "left": 72, "top": 285, "width": 130, "height": 17, "tip": "The name to save the recipe under"},
+        {"type": "CommandButton", "name": "btnRemoveLast", "caption": "Remove last", "left": 306, "top": 284, "width": 92, "height": 20, "tip": "Takes the last step away: opens the sample again and runs the other steps"},
+        {"type": "CommandButton", "name": "btnSave", "caption": "Save recipe", "left": 210, "top": 284, "width": 92, "height": 20},
         {"type": "CommandButton", "name": "btnCancel", "caption": "Close", "left": 316, "top": 318, "width": 92, "height": 20, "tip": "Closes this window and the temporary copy. During a run it stops after the current file"}
     ]
 }

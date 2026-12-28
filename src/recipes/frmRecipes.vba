@@ -33,6 +33,30 @@ Private Const CLEAN_ITEMS As String = "spaces (runs become one)|trim (both ends)
 Private Const REMOVE_ITEMS As String = "digits|letters|symbols|spaces|harakat (and tatweel)"
 Private Const PART_ITEMS As String = "Y (year)|M (month)|D (day)|W (weekday)|K (week)|Q (quarter)"
 
+Private Const GWL_OWNER As Long = -8
+Private Const KEEP_PLACE_AND_FOCUS As Long = &H13
+
+#If Win64 Then
+    Private Declare PtrSafe Function SetWindowLong Lib "user32" Alias "SetWindowLongPtrA" ( _
+        ByVal window As LongPtr, ByVal index As Long, ByVal value As LongPtr) As LongPtr
+#Else
+    Private Declare PtrSafe Function SetWindowLong Lib "user32" Alias "SetWindowLongA" ( _
+        ByVal window As LongPtr, ByVal index As Long, ByVal value As LongPtr) As LongPtr
+#End If
+
+Private Declare PtrSafe Function SetWindowPos Lib "user32" ( _
+    ByVal window As LongPtr, ByVal after As LongPtr, ByVal x As Long, ByVal y As Long, _
+    ByVal width As Long, ByVal height As Long, ByVal flags As Long) As Long
+
+Private Declare PtrSafe Function SetActiveWindow Lib "user32" (ByVal window As LongPtr) As LongPtr
+
+' IUnknown_GetWindow, which has only a number
+Private Declare PtrSafe Function GetWindowOf Lib "shlwapi" Alias "#172" ( _
+    ByVal form As IUnknown, ByRef window As LongPtr) As Long
+
+' the window the form was opened over
+Private firstOwner As LongPtr
+
 ' the sample, and what has been done to its copy
 Private sampleFile As String
 Private sheetWanted As String
@@ -198,6 +222,7 @@ Private Function MakeCopy(ByVal filePath As String, ByVal sheetName As String, B
                           ByVal stepsToRun As Collection, ByRef sheetNames As Variant) As String
 
     Dim result As Variant
+    Dim oldCopy As Workbook
 
     result = svcRecipeBuild.SampleCopy(filePath, sheetName, rowNumber, stepsToRun)
     sheetNames = result(2)
@@ -205,9 +230,11 @@ Private Function MakeCopy(ByVal filePath As String, ByVal sheetName As String, B
 
     If MakeCopy <> "" Then Exit Function
 
-    CloseCopy
-
+    Set oldCopy = copyBook
     Set copyBook = result(1)
+    ShowCopyBehind
+    CloseBook oldCopy
+
     sampleHeaders = result(3)
     Set lostCounts = result(4)
     Set steps = stepsToRun
@@ -239,14 +266,55 @@ Private Sub CloseCopy()
 
     If copyBook Is Nothing Then Exit Sub
 
-    ' it may be gone already
-    On Error Resume Next
-    copyBook.Close SaveChanges:=False
-    On Error GoTo 0
-
+    OwnForm firstOwner
+    CloseBook copyBook
     Set copyBook = Nothing
 
 End Sub
+
+' The form must not belong to its window any more: it would go with it.
+Private Sub CloseBook(ByVal book As Workbook)
+
+    ' it may be gone already
+    On Error Resume Next
+    book.Close SaveChanges:=False
+
+End Sub
+
+' Windows keeps the window that owns a form right behind it: without this, the workbook the form was
+' opened over hides the copy.
+Private Sub ShowCopyBehind()
+
+    Dim copyWindow As LongPtr
+    Dim ownerBefore As LongPtr
+
+    copyBook.Activate
+
+    ' Application.Hwnd can still be the window before
+    copyWindow = copyBook.Windows(1).hwnd
+    ownerBefore = OwnForm(copyWindow)
+
+    If firstOwner = 0 Then firstOwner = ownerBefore
+
+    SetWindowPos copyWindow, FormWindow(), 0, 0, 0, 0, KEEP_PLACE_AND_FOCUS
+
+    ' Activate took the keyboard to the copy
+    SetActiveWindow FormWindow()
+
+End Sub
+
+' The owner before.
+Private Function OwnForm(ByVal owner As LongPtr) As LongPtr
+
+    OwnForm = SetWindowLong(FormWindow(), GWL_OWNER, owner)
+
+End Function
+
+Private Function FormWindow() As LongPtr
+
+    GetWindowOf Me, FormWindow
+
+End Function
 
 ' Asks when there is something to lose.
 Private Function MayLoseSteps() As Boolean
@@ -778,9 +846,7 @@ Private Sub btnSave_Click()
     message = svcRecipe.CheckRecipe(svcRecipeBuild.StepTable(steps), sampleHeaders)
 
     If message = "" Then
-
-        If Not NameIsTyped(typedName) Then Exit Sub
-
+        typedName = NameOnForm()
         message = svcRecipeBuild.NameProblem(typedName)
     End If
 
@@ -811,20 +877,13 @@ Failed:
 
 End Sub
 
-' False on Cancel.
-Private Function NameIsTyped(ByRef typedName As String) As Boolean
+' A box on the form, not Application.InputBox: that one leaves the workbook windows open to clicks and
+' keys under the form.
+Private Function NameOnForm() As String
 
-    Dim typed As Variant
+    NameOnForm = Trim$(txtName.Text)
 
-    typed = Application.InputBox("Name of the recipe", TITLE, recipeName, Type:=2)
-
-    If VarType(typed) = vbBoolean Then Exit Function
-
-    typedName = Trim$(typed)
-
-    If LCase$(Right$(typedName, 5)) = ".xlsx" Then typedName = Trim$(Left$(typedName, Len(typedName) - 5))
-
-    NameIsTyped = True
+    If LCase$(Right$(NameOnForm, 5)) = ".xlsx" Then NameOnForm = Trim$(Left$(NameOnForm, Len(NameOnForm) - 5))
 
 End Function
 

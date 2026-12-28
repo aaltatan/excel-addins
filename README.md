@@ -21,7 +21,7 @@ for example Ctrl+Shift+G (Workbook Statistics), Ctrl+Shift+P and Ctrl+Shift+M (t
 plan modes of the Copilot pane).
 
 Requirements: Excel for Windows (desktop) with macros. The add-ins don't work in Excel for the
-web or on a Mac.
+web or on a Mac. Recipes needs Excel 2013 or later.
 
 ## Find similar names (Advanced Copy)
 
@@ -55,7 +55,7 @@ web or on a Mac.
 ## Recipes
 
 1. **Build:** open a sample file. The add-in works on a temporary copy of one sheet: choose a tool and
-   a column, click **Add**, and see the result. **Save recipe** when the steps are right.
+   a column, click **Add**, and see the result. Type a name and click **Save recipe** when the steps are right.
 2. **Run:** choose a recipe, then files or a folder (without its subfolders). **Stop** or Esc ends the
    run after the current file. Excel can miss an Esc while a file opens: if nothing happens, press it
    again or click **Stop**.

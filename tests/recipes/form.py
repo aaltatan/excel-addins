@@ -6,6 +6,10 @@ import shutil
 from contextlib import contextmanager
 from pathlib import Path
 
+import win32con
+import win32gui
+import win32process
+
 FOLDERS = runpy.run_path(str(Path(__file__).with_name("folders.py")))
 log_of, names = FOLDERS["log_of"], FOLDERS["names"]
 keeps_clipboard = runpy.run_path(str(Path(__file__).with_name("files.py")))["keeps_clipboard"]
@@ -32,7 +36,6 @@ CHANGES = [
     ("frmRecipes", 'If message <> "" Then MsgBox message, vbInformation, TITLE', 'If message <> "" Then Note message'),
     ("frmRecipes", "Confirmed = (MsgBox(question, vbYesNo + vbQuestion + vbDefaultButton2, TITLE) = vbYes)",
      "Confirmed = (Answered(question) = vbYes)"),
-    ("frmRecipes", 'typed = Application.InputBox("Name of the recipe", TITLE, recipeName, Type:=2)', "typed = nextPick"),
     ("frmRecipes", PICK_FILE, "picked = nextPick"),
     ("frmRecipes", PICK_FILES, "picked = nextPick"),
     ("frmRecipes", "If .Show Then PickedFolder = .SelectedItems(1)", "PickedFolder = nextPick"),
@@ -219,7 +222,10 @@ class Form:
         return self.t.app.Run(f"'{self.copy.Name}'!{procedure}", *arguments)
 
     def click(self, name, picked=False, answer=NO):
-        """The messages that a click gives."""
+        """The messages that a click gives. picked: the file, or the name to save under."""
+        if name == "btnSave" and picked is not False:
+            self.run("Fill", "txtName", picked)
+
         self.run("PickNext", picked, answer)
         self.run("Click", name)
 
@@ -655,7 +661,6 @@ def saving(t):
         t.same(f.click("btnSave", "~$a"), "Type a name for the recipe.", "a name that is not listed")
         t.same(f.click("btnSave", "a\tb"), "A recipe name must be on one line, without tabs.", "tab")
         t.same("too long" in f.click("btnSave", "x" * 250), True, "long")
-        t.same(f.click("btnSave"), "", "cancelled")
         t.same(f.folder.exists(), False, "nothing written")
 
         arabic = "\u0634\u0647\u0631\u064a"
@@ -909,6 +914,67 @@ def log_kept(t):
         t.same(any(f"It is in {output / name}." in message for name in kept), True, f"{kept} in {message!r}")
 
 
+def copy_behind(t):
+    """Windows keeps the owner of a form right behind it: the copy while there is one, else the user's window."""
+    path = people(t)
+
+    def form_window():
+        process = win32process.GetWindowThreadProcessId(t.app.Hwnd)[1]
+        found = []
+
+        def take(window, _):
+            if win32gui.GetClassName(window) == "ThunderDFrame" and win32gui.GetWindowText(window) == "Recipes" \
+                    and win32process.GetWindowThreadProcessId(window)[1] == process:
+                found.append(window)
+
+        win32gui.EnumWindows(take, None)
+        t.same(len(found), 1, "forms of this Excel")
+
+        return found[0]
+
+    def owner():
+        return win32gui.GetWindow(form_window(), win32con.GW_OWNER)
+
+    with form(t) as f:
+        f.run("CaptionOf", "lblSample")
+        window, first = form_window(), owner()
+
+        for label in ("first copy", "copy in its place"):
+            t.same(f.sample(path), "", label)
+            t.same(owner(), f.books()[0].Windows(1).Hwnd, label)
+
+        f.add("Clean text", "Name", [0, 1])
+        f.click("btnRemoveLast")
+        t.same((form_window(), owner()), (window, f.books()[0].Windows(1).Hwnd), "after Remove last")
+
+        f.sample(t.tmp / "missing.xlsx", YES)
+        t.same(owner(), f.books()[0].Windows(1).Hwnd, "after a file that does not open")
+
+        t.same(win32gui.IsWindow(first), 1, "the window before")
+
+    # with no workbook open, Excel shows the first copy in the window that owns the form
+    with form(t) as f:
+        f.run("CaptionOf", "lblSample")
+
+        for book in [book for book in t.app.Workbooks if not book.IsAddin]:
+            t.same(book.Path, "", "only new books are open")
+            book.Close(False)
+
+        t.same(f.sample(path), "", "sample with no workbook open")
+        window = form_window()
+
+        for name in ("Name", "Code"):
+            f.add("Clean text", name, [0, 1])
+
+        for count in (1, 0):
+            t.same(f.click("btnRemoveLast"), "", "removed")
+            t.same(form_window(), window, "the same form")
+            t.same(len(f.listed("lstSteps")), count, "steps left")
+
+        # the state of Excel cannot be read without one
+        f.others.append(t.app.Workbooks.Add().Name)
+
+
 CASES = {
     "form/compiles": compiles,
     "form/tabs": tabs,
@@ -916,6 +982,7 @@ CASES = {
     "form/columns": columns,
     "form/missing": missing,
     "form/adding": adding,
+    "form/copy behind": copy_behind,
     "form/failing step": failing_step,
     "form/removing": removing,
     "form/sheet and header": sheet_and_header,
