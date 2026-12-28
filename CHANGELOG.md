@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.0 (not released yet)
+
+### Added
+
+- **Reconciler** (new add-in, Ctrl+Shift+M): match two tables by amount, such as a bank statement and a
+  ledger. The report shows what is matched, suggested, unmatched and skipped, and you accept the
+  suggestions there.
+- **Recipes** (new add-in, Ctrl+Shift+E): save the cleaning steps of a file that comes every month, then
+  run them on new files or a whole folder. The original files don't change, and a log says what happened
+  to each file.
+
 ## 1.1.0 (2026-12-27)
 
 ### Added

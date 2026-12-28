@@ -260,6 +260,8 @@ US_FORMATS = {
     "Brackets": (166, "#,##0.00_);(#,##0.00)"),
     "Time": (167, "h:mm"),
     "Day": (168, "m/d/yyyy"),
+    "ISO day": (169, "yyyy-mm-dd"),
+    "Clock": (170, "hh:mm AM/PM"),
 }
 
 
@@ -272,7 +274,7 @@ def us_file(t):
             # one decimal more for each column: the format to be replaced in the file
             sheet.Range(sheet.Cells(2, column), sheet.Cells(4, column)).NumberFormat = "0.00000" + "0" * column
 
-    made = make(t, "made.xlsx", [names, [46027.25] * 7, [-1234.5] * 5 + [0.75, 46028], [None] * 7, ["x"] * 7], change)
+    made = make(t, "made.xlsx", [names, [46027.25] * 9, [-1234.5] * 5 + [0.75, 46028, 46028, 0.375], [None] * 9, ["x"] * 9], change)
     path = t.tmp / "us.xlsx"
 
     with zipfile.ZipFile(made) as source, zipfile.ZipFile(path, "w") as target:
@@ -320,7 +322,7 @@ def us_formats(t):
     book.Close(False)
     codes = codes_in(path)
     t.same("$" in expected[1][0], True, f"the source shows {expected[1]}")
-    t.same(len(codes), 21, "formatted cells of the source")
+    t.same(len(codes), 27, "formatted cells of the source")
 
     # none of these changes a number, but some tools write the whole column again
     for one_step in (

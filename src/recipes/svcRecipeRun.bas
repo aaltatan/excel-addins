@@ -355,20 +355,25 @@ Private Sub WriteValues(ByRef cellValues As Variant, ByVal target As Range, ByVa
 
 End Sub
 
-' The number formats of one column, halved until each part has a single one. NumberFormatLocal, as
-' NumberFormat takes a "$" in the file for this computer's currency.
+' The number formats of one column, halved until each part has a single one. NumberFormat
+' alone takes a "$" in the file for this computer's currency, and NumberFormatLocal alone takes
+' yyyy-mm-dd for its short date, so the second is written only where the first was not enough.
 Private Sub WriteFormats(ByVal original As Range, ByVal target As Range)
 
     Dim cellFormat As Variant
+    Dim localFormat As Variant
     Dim half As Long
 
-    cellFormat = original.NumberFormatLocal
+    cellFormat = original.NumberFormat
+    localFormat = original.NumberFormatLocal
 
     ' Null when the cells differ
-    If Not IsNull(cellFormat) Then
+    If Not IsNull(cellFormat) And Not IsNull(localFormat) Then
 
-        If IsNull(target.NumberFormatLocal) Or target.NumberFormatLocal <> cellFormat Then
-            target.NumberFormatLocal = cellFormat
+        If IsNull(target.NumberFormat) Or target.NumberFormat <> cellFormat Then target.NumberFormat = cellFormat
+
+        If IsNull(target.NumberFormatLocal) Or target.NumberFormatLocal <> localFormat Then
+            target.NumberFormatLocal = localFormat
         End If
 
         Exit Sub
