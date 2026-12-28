@@ -46,6 +46,52 @@ def skipped_rows(t):
     t.same([value for _, value, _ in skipped], [None, 0, "abc", NOT_AVAILABLE, "12", True, 1e20, 0], "values")
 
 
+def picked_without_header(t):
+    """The number that stands where the header should is shown, not lost."""
+    as_header = "Read as the header"
+
+    t.put("A1", [row(100), row(200), row(None), row(300)])
+    _, kept, skipped, _ = t.run("svcReconcileInput.ReadTable", t.ws.Range("A1:F4"), AMOUNT)
+
+    t.same([(r[0], float(r[1])) for r in kept], [(2, 200), (4, 300)], "rows")
+    t.same(skipped, ((1, 100, as_header), (3, None, "Empty")), "skipped")
+
+    # only an amount that a row could have counts; 5 stands in a column that is not chosen
+    for cells, columns, expected in (
+        ([5, 40, None], DEBIT_CREDIT, ((1, 40, as_header),)),
+        ([5, None, 40], DEBIT_CREDIT, ((1, 40, as_header),)),
+        ([5, "Debit", 40], DEBIT_CREDIT, ((1, 40, as_header),)),
+        ([5, "Debit", "Credit"], DEBIT_CREDIT, None),
+        ([0, 1, 1], AMOUNT, None),
+        (["'100", 1, 1], AMOUNT, None),
+        ([1e20, 1, 1], AMOUNT, None),
+        (["=NA()", 1, 1], AMOUNT, None),
+    ):
+        t.put("A1", [[*cells, DAY, None, None], [1, 1, None, DAY, None, None]])
+
+        t.same(t.run("svcReconcileInput.ReadTable", t.ws.Range("A1:F2"), columns)[2], expected, f"{cells}")
+
+    t.put("A1", [row(100), [None] * 6])
+
+    for address in ("A1:F1", "A1:F2"):
+        t.same(t.run("svcReconcileInput.ReadTable", t.ws.Range(address), AMOUNT)[0],
+               "The table holds no rows under its header.", address)
+
+
+def report_without_header(t):
+    for address in ("A1", "H1"):
+        t.put(address, [row(100), row(200), row(300)])
+
+    message = t.run(
+        "svcReconcileReport.ReconcileRanges", t.ws.Range("A1:F3"), AMOUNT, t.ws.Range("H1:M3"), AMOUNT, SETTINGS
+    )
+    report = t.app.ActiveWorkbook
+
+    t.same(message, "", "message")
+    t.same(rows_of(report, "Summary")[4:6], [["Total", 2, 2, 500, 500], ["Skipped", 1, 1, None, None]], "summary")
+    t.same(rows_of(report, "Skipped")[1:], [[side, 1, 100, "Read as the header"] for side in "AB"], "skipped")
+
+
 def filtered(t):
     t.put("A1", [HEADER, *[row(amount) for amount in (1, 2, 3, 4)]])
     t.ws.Range("A1:F5").AutoFilter(1, ">2")
@@ -556,6 +602,12 @@ def failures(t):
             change=("svcReconcileInput", "For rowIndex = 2 To rowCount",
                     "For rowIndex = 2 To rowCount + (source.Column = 1)"),
         )
+        # a real Esc must not break the run off halfway, with events off
+        failed(
+            "key 0", "cancel key during the run",
+            change=("svcReconcile", "AddUnmatched tableA, tableB, results",
+                    'Err.Raise 5, , "key " & Application.EnableCancelKey'),
+        )
         failed(
             "The report could not be made: halfway", "writing fails",
             change=("svcReconcileReport", "reportSheet.Name = sheetName",
@@ -582,6 +634,7 @@ def wrong_header_row(t):
 CASES = {
     "read/debit credit": debit_credit,
     "read/skipped": skipped_rows,
+    "read/picked without header": picked_without_header,
     "read/filtered": filtered,
     "read/whole column": whole_column,
     "read/below the top": below_the_top,
@@ -609,6 +662,7 @@ CASES = {
     "report/totals past 15 digits": totals_past_15_digits,
     "report/totals under a blank header": totals_under_a_blank_header,
     "report/totals of whole columns": totals_of_whole_columns,
+    "report/picked without header": report_without_header,
     "report/refuses": refuses,
     "report/failures": failures,
     "report/wrong header row": wrong_header_row,

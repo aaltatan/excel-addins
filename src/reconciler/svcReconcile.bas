@@ -26,11 +26,20 @@ Private Const UNMATCHED As String = "Unmatched"
 Private Const WARNING_ROW As String = "Warning"
 Private Const ERROR_ROW As String = "Error"
 
+Private Const PASSED_OVER As String = "Its amount fitted a row of A in Suggested, but it was not among that row's " & _
+                                      "closest three"
+
 Private Const SUGGESTION_LIMIT As Long = 3
+
+' shortcut: a row of A with more candidates gets equally close ones in row order, not by description
+' (a comparison takes 0.1 to 0.3 ms); compare each different text once if that order matters.
+Private Const MOST_COMPARED As Long = 50
+
 Private Const PROGRESS_EVERY As Double = 0.2     ' seconds
 Private Const ESC_PRESSED As Long = 18
 
-' Set by the form while Reconcile runs: stops it as Esc does.
+' Set by the form on Esc or Cancel while Reconcile runs, and seen in ShowProgress. VBA's own Esc
+' stays off (the callers set xlDisabled): it could end the whole macro and leave events off.
 Public stopRequested As Boolean
 
 Private lastProgress As Double
@@ -43,13 +52,14 @@ Private Type RowTable
     references() As String
     descriptions() As String
     placed() As Boolean             ' in a match or a suggestion
+    wasCandidate() As Boolean       ' of B only: for a row of A, by amount and date
 End Type
 
 Private Type Candidate
     rowIndex As Long
     difference As Currency
     daysApart As Double
-    similarity As Double            ' -1 until a tie needs it
+    similarity As Double            ' -1 until a tie needs it, 0 when descriptions are not compared
 End Type
 
 Private Type MemberList
@@ -66,13 +76,9 @@ Public Function Reconcile(ByVal rowsA As Variant, ByVal rowsB As Variant, ByVal 
     Dim results As Collection
     Dim lastId As Long
     Dim triesLeft As Long
-    Dim cancelKey As Long
     Dim failure As String
 
     On Error GoTo Failed
-
-    cancelKey = Application.EnableCancelKey
-    Application.EnableCancelKey = xlErrorHandler
 
     stopRequested = False
 
@@ -93,7 +99,6 @@ Public Function Reconcile(ByVal rowsA As Variant, ByVal rowsB As Variant, ByVal 
 
     Reconcile = ResultArray(results)
 
-    Application.EnableCancelKey = cancelKey
     Application.StatusBar = False
 
     Exit Function
@@ -101,7 +106,6 @@ Public Function Reconcile(ByVal rowsA As Variant, ByVal rowsB As Variant, ByVal 
 Failed:
     failure = IIf(Err.Number = ESC_PRESSED, "Stopped with Esc.", Err.Description)
 
-    Application.EnableCancelKey = cancelKey
     Application.StatusBar = False
 
     Set results = New Collection
@@ -223,6 +227,7 @@ Private Sub ReadRows(ByRef tableRows As Variant, ByVal oppositeSigns As Boolean,
     ReDim table.references(0 To table.count)
     ReDim table.descriptions(0 To table.count)
     ReDim table.placed(0 To table.count)
+    ReDim table.wasCandidate(0 To table.count)
 
     For rowIndex = 1 To table.count
         table.amounts(rowIndex) = CCur(tableRows(rowIndex, 2))
@@ -321,8 +326,8 @@ End Sub
 ' Pairs the rows still left whose amounts and dates are within tolerance. Certain when both
 ' rows have no other candidate, both have a date and their references do not differ; the
 ' other pairs are suggested, the closest three for each row of A.
-' shortcut: rows of one amount are compared pair by pair (1,000 a side without dates: 9 s),
-' order them by date too if real tables hold thousands of one amount.
+' shortcut: rows of one amount are compared pair by pair (without dates 1,000 a side: 2 s,
+' 10,000: over 90 s), order them by date too if real tables hold thousands of one amount.
 Private Sub MatchAmounts(ByRef tableA As RowTable, ByRef tableB As RowTable, ByVal amountTolerance As Currency, _
                          ByVal dateTolerance As Double, ByVal results As Collection, ByRef lastId As Long)
 
@@ -330,8 +335,10 @@ Private Sub MatchAmounts(ByRef tableA As RowTable, ByRef tableB As RowTable, ByV
     Dim countsA() As Long
     Dim countsB() As Long
     Dim nearest() As Long
+    Dim candidates() As Long
     Dim closest(1 To SUGGESTION_LIMIT) As Candidate
     Dim found As Candidate
+    Dim firstSimilarity As Double
     Dim position As Long
     Dim place As Long
     Dim rowA As Long
@@ -343,6 +350,7 @@ Private Sub MatchAmounts(ByRef tableA As RowTable, ByRef tableB As RowTable, ByV
     ReDim countsA(0 To tableA.count)
     ReDim countsB(0 To tableB.count)
     ReDim nearest(0 To tableA.count, 1 To SUGGESTION_LIMIT)
+    ReDim candidates(0 To tableB.count)
 
     For rowA = 1 To tableA.count
 
@@ -358,15 +366,23 @@ Private Sub MatchAmounts(ByRef tableA As RowTable, ByRef tableB As RowTable, ByV
                 If IsCandidate(tableA, tableB, rowA, rowB, dateTolerance) Then
                     countsA(rowA) = countsA(rowA) + 1
                     countsB(rowB) = countsB(rowB) + 1
-
-                    found.rowIndex = rowB
-                    found.difference = Abs(tableA.amounts(rowA) - tableB.amounts(rowB))
-                    found.daysApart = DaysBetween(tableA, tableB, rowA, rowB)
-                    found.similarity = -1
-
-                    InsertCandidate found, closest, countsA(rowA), tableA.descriptions(rowA), tableB
+                    candidates(countsA(rowA)) = rowB
                 End If
 
+            Next position
+
+            ' known only now that all are counted; with one similarity for all, no text is compared
+            firstSimilarity = IIf(countsA(rowA) > MOST_COMPARED, 0, -1)
+
+            For position = 1 To countsA(rowA)
+                rowB = candidates(position)
+
+                found.rowIndex = rowB
+                found.difference = Abs(tableA.amounts(rowA) - tableB.amounts(rowB))
+                found.daysApart = DaysBetween(tableA, tableB, rowA, rowB)
+                found.similarity = firstSimilarity
+
+                InsertCandidate found, closest, position, tableA.descriptions(rowA), tableB
             Next position
 
             For place = 1 To SUGGESTION_LIMIT
@@ -411,6 +427,10 @@ Private Sub MatchAmounts(ByRef tableA As RowTable, ByRef tableB As RowTable, ByV
         End If
 
     Next rowA
+
+    For rowB = 1 To tableB.count
+        tableB.wasCandidate(rowB) = countsB(rowB) > 0
+    Next rowB
 
 End Sub
 
@@ -837,8 +857,8 @@ Private Function CanReach(ByRef members As MemberList, ByVal passed As Long, ByV
 End Function
 
 ' Called for every row; the clock decides, since a row can take from microseconds to a tenth of a
-' second. DoEvents keeps Excel from looking hung, which would keep Esc from it, and lets the form
-' set stopRequested.
+' second. DoEvents keeps Excel from looking hung, and lets Esc and Cancel reach the form, which sets
+' stopRequested.
 Private Sub ShowProgress(ByVal stage As String, ByVal rowIndex As Long, ByVal rowCount As Long)
 
     ' Abs: Timer starts again from 0 at midnight
@@ -898,6 +918,8 @@ Private Sub AddUnmatchedSide(ByRef table As RowTable, ByVal side As String, ByVa
 
         If Not table.placed(rowIndex) Then
             note = IIf(otherReferences.Exists(table.references(rowIndex)), "Same reference, different amount", "")
+
+            If table.wasCandidate(rowIndex) Then note = note & IIf(note = "", "", ". ") & PASSED_OVER
 
             results.Add Array(UNMATCHED, Empty, side, rowIndex, "", note)
         End If
