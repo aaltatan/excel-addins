@@ -52,7 +52,8 @@ web or on a Mac.
 1. **Build:** open a sample file. The add-in works on a temporary copy of one sheet: choose a tool and
    a column, click **Add**, and see the result. **Save recipe** when the steps are right.
 2. **Run:** choose a recipe, then files or a folder (without its subfolders). **Stop** or Esc ends the
-   run after the current file.
+   run after the current file. Excel can miss an Esc while a file opens: if nothing happens, press it
+   again or click **Stop**.
 
 Recipes are ordinary workbooks in `Documents\Excel Recipes`, so they can be copied and shared.
 
@@ -76,10 +77,13 @@ Limits:
   place of results, they can pass as results. A blank result that changes with the date also counts
   as not calculated.
 - **Dates:** a date column that is all blank, or a date before 1900, makes the file fail.
-- **Regex replace** without a new column turns the column's texts into Text cells, and drops an
+- **Regex replace** also trims spaces at both ends. It sees real dates and decimals as the computer's
+  region writes them. Without a new column it turns the column's texts into Text cells, and drops an
   apostrophe at their start. Numbers that match become texts.
+- **Clean text**, **Remove characters** and **Find and replace** also drop an apostrophe at the start
+  of the texts they change.
 - **Delete column** also removes what stands above the header.
-- **During a run** the clipboard is replaced, and open workbooks may recalculate.
+- **During a run, and while building,** open workbooks may recalculate.
 
 ## Install
 

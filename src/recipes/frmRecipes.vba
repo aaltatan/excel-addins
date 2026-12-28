@@ -789,7 +789,7 @@ Private Sub btnSave_Click()
 
         If isThere Then
 
-            If Not Confirmed("There is already a recipe named """ & typedName & """. Replace it?") Then Exit Sub
+            If Not Confirmed("There is already a file named """ & typedName & ".xlsx"" in the recipe folder. Replace it?") Then Exit Sub
         End If
 
         message = svcRecipeBuild.StoreRecipe(typedName, isThere, sheetWanted, headerRow, steps)
@@ -875,6 +875,9 @@ Private Sub btnRunFiles_Click()
     Exit Sub
 
 Failed:
+    ' hidden, not unloaded: after Unload the message would not appear
+    If isRunning Then Me.Hide
+
     coreErrors.HandleFailure TITLE
 
     If isRunning Then CloseAfterRun
@@ -909,6 +912,9 @@ Private Sub btnRunFolder_Click()
     Exit Sub
 
 Failed:
+    ' hidden, not unloaded: after Unload the message would not appear
+    If isRunning Then Me.Hide
+
     coreErrors.HandleFailure TITLE
 
     If isRunning Then CloseAfterRun

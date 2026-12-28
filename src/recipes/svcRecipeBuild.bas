@@ -27,12 +27,11 @@ Public Function SampleCopy(ByVal filePath As String, ByVal sheetName As String, 
     Dim lostCounts As Collection
     Dim message As String
     Dim stepNumber As Long
-    Dim wasUpdating As Boolean
+    Dim before As Variant
 
     On Error GoTo Failed
 
-    wasUpdating = Application.ScreenUpdating
-    Application.ScreenUpdating = False
+    before = svcRecipeRun.QuietSettings()
     Set lostCounts = New Collection
 
     copied = svcRecipeRun.CopyOfSheet(filePath, sheetName, sheetNames)
@@ -65,7 +64,7 @@ Done:
         Set book = Nothing
     End If
 
-    Application.ScreenUpdating = wasUpdating
+    svcRecipeRun.PutBack before
     SampleCopy = Array(message, book, sheetNames, headers, lostCounts)
 
     Exit Function
@@ -88,16 +87,11 @@ Public Function TryStep(ByVal book As Workbook, ByVal headerRow As Long, ByVal f
     Dim message As String
     Dim sheetName As String
     Dim lostCount As Long
-    Dim wereAlerts As Boolean
-    Dim wasUpdating As Boolean
+    Dim before As Variant
 
     On Error GoTo Failed
 
-    wereAlerts = Application.DisplayAlerts
-    wasUpdating = Application.ScreenUpdating
-    Application.DisplayAlerts = False
-    Application.ScreenUpdating = False
-
+    before = svcRecipeRun.QuietSettings()
     Set sheet = book.Worksheets(1)
     sheetName = sheet.Name
     sheet.Copy After:=sheet
@@ -120,8 +114,7 @@ Done:
 
     If Not trial Is Nothing Then trial.Delete
 
-    Application.DisplayAlerts = wereAlerts
-    Application.ScreenUpdating = wasUpdating
+    svcRecipeRun.PutBack before
     TryStep = Array(message, lostCount)
 
     Exit Function

@@ -25,6 +25,9 @@ Private Const OTHER_PROGRAM_VERSION As Long = 124519
 ' Excel's own limit for the whole path of a workbook
 Private Const LONGEST_PATH As Long = 218
 
+' Excel's own limit for the text of a cell
+Private Const LONGEST_TEXT As Long = 32767
+
 Private Const NO_ROWS As String = "The sheet holds no rows under its header."
 
 ' Runs a recipe (LoadRecipe's result) on one file and saves what it leaves as a new .xlsx.
@@ -251,15 +254,121 @@ End Function
 
 Private Function CopyCells(ByVal sheet As Worksheet, ByVal target As Worksheet) As String
 
-    ' no DoEvents between these two lines: Excel would paste what another program copied
-    sheet.UsedRange.Copy
-    target.Range(sheet.UsedRange.Address).PasteSpecial xlPasteValuesAndNumberFormats
+    WriteCopy sheet.UsedRange, target.Range(sheet.UsedRange.Address)
 
     If Application.WorksheetFunction.CountA(sheet.Cells) <> Application.WorksheetFunction.CountA(target.Cells) Then
         CopyCells = "Some cells of the sheet were not copied."
     End If
 
 End Function
+
+' The values and number formats of one range into another of its size. Not by the clipboard: Excel
+' may crash on its own copy when it closes a workbook, and takes the user's workbooks with it.
+Private Sub WriteCopy(ByVal original As Range, ByVal target As Range)
+
+    Dim cellValues As Variant
+    Dim column As Range
+    Dim columnIndex As Long
+    Dim rowIndex As Long
+    Dim filledCount As Long
+    Dim isAllText As Boolean
+
+    target.ClearContents
+
+    For columnIndex = 1 To original.Columns.Count
+        Set column = original.Columns(columnIndex)
+        cellValues = coreRange.RawValuesOf(column)
+        filledCount = 0
+        isAllText = True
+
+        For rowIndex = 1 To UBound(cellValues, 1)
+
+            If Not IsEmpty(cellValues(rowIndex, 1)) Then
+                filledCount = rowIndex
+
+                If VarType(cellValues(rowIndex, 1)) <> vbString Then isAllText = False
+            End If
+
+        Next rowIndex
+
+        ' the blank rest gets no values: they would make the used range larger
+        If filledCount > 0 Then
+            WriteValues cellValues, target.Cells(1, columnIndex).Resize(filledCount), isAllText
+            WriteFormats column.Resize(filledCount), target.Cells(1, columnIndex).Resize(filledCount)
+        End If
+
+        If filledCount < column.Rows.Count Then
+            WriteFormats column.Offset(filledCount).Resize(column.Rows.Count - filledCount), _
+                         target.Cells(filledCount + 1, columnIndex).Resize(column.Rows.Count - filledCount)
+        End If
+
+    Next columnIndex
+
+End Sub
+
+' Texts stay texts: Excel would read "007" as a number and takes a first apostrophe for its own
+' prefix. A Text column keeps them but makes texts of numbers, so beside those each gets a prefix.
+Private Sub WriteValues(ByRef cellValues As Variant, ByVal target As Range, ByVal isAllText As Boolean)
+
+    Dim longTexts As Object
+    Dim longRow As Variant
+    Dim rowIndex As Long
+    Dim cellText As String
+
+    Set longTexts = CreateObject("Scripting.Dictionary")
+
+    For rowIndex = 1 To target.Rows.Count
+
+        If VarType(cellValues(rowIndex, 1)) = vbString Then
+            cellText = cellValues(rowIndex, 1)
+
+            If Not isAllText Or cellText = "" Or Left$(cellText, 1) = "'" Then
+
+                If Len(cellText) = LONGEST_TEXT Then longTexts.Add rowIndex, cellText
+
+                cellValues(rowIndex, 1) = "'" & cellText
+            End If
+
+        End If
+
+    Next rowIndex
+
+    target.NumberFormat = IIf(isAllText, "@", "General")
+    target.Value2 = cellValues
+
+    ' the prefix took the place of their last character
+    For Each longRow In longTexts.Keys
+        target.Cells(longRow, 1).NumberFormat = "@"
+        target.Cells(longRow, 1).Value2 = longTexts(longRow)
+    Next longRow
+
+    ' Excel turns it on for a text with a line break
+    target.WrapText = False
+
+End Sub
+
+' The number formats of one column, halved until each part has a single one.
+Private Sub WriteFormats(ByVal original As Range, ByVal target As Range)
+
+    Dim cellFormat As Variant
+    Dim half As Long
+
+    cellFormat = original.NumberFormat
+
+    ' Null when the cells differ
+    If Not IsNull(cellFormat) Then
+
+        If IsNull(target.NumberFormat) Or target.NumberFormat <> cellFormat Then target.NumberFormat = cellFormat
+
+        Exit Sub
+    End If
+
+    half = original.Rows.Count \ 2
+    WriteFormats original.Resize(half), target.Resize(half)
+    WriteFormats original.Offset(half).Resize(original.Rows.Count - half), _
+                 target.Offset(half).Resize(original.Rows.Count - half)
+
+End Sub
 
 ' True when the file was saved without the results of the sheet's formulas.
 Private Function NeedsCalculation(ByVal sheet As Worksheet) As Boolean
@@ -568,7 +677,7 @@ Private Function EmptyResultsOf(ByVal sheet As Worksheet) As Collection
 
 End Function
 
-' Copy takes only the rows a filter shows. Rows hidden by hand are copied.
+' The clipboard copy took only the rows a filter shows. WriteCopy takes them all.
 Private Function ClearFilters(ByVal sheet As Worksheet) As String
 
     Dim table As ListObject
@@ -878,7 +987,7 @@ Private Function ConvertColumn(ByVal header As Range, ByVal data As Range, ByRef
         CopyBackReplaced result, data, inputs, matcher
         Set output = data
     Else
-        result.Copy data
+        WriteCopy result, data
         Set output = data
     End If
 

@@ -3,6 +3,8 @@ import re
 import threading
 import zipfile
 
+import win32clipboard
+
 MANUAL, AUTOMATIC = -4135, -4105
 ESC_KEY = 1
 STALE = ("The file has formulas without up-to-date results, and its macros are off. "
@@ -142,6 +144,102 @@ def saved(t, address, read=lambda cells: [list(row) for row in cells.Value2], ou
 
 def ok(path, before, after):
     return (path.name, "OK", before, after, 0, "", 0)
+
+
+def keeps_clipboard(t, action, label):
+    """Excel died of its own clipboard copy while closing a workbook. Tried twice: another program may copy too."""
+    for _ in range(2):
+        before = win32clipboard.GetClipboardSequenceNumber()
+        action()
+        is_kept = win32clipboard.GetClipboardSequenceNumber() == before
+
+        if is_kept:
+            break
+
+    t.same(is_kept, True, f"{label}: clipboard kept")
+
+
+def clipboard(t):
+    rows = [["Day", "A"], ["1/2/2026", "x"], ["2/2/2026", 5]]
+    path = make(t, "a.xlsx", rows)
+    not_calculated = edited(t, make(t, "b.xlsx", rows, lambda sheet: setattr(sheet.Range("B3"), "Formula", "=1+1")),
+                            OTHER_PROGRAM)
+    steps = (step("Read text as dates", "Day", "", "dmy"), step("Regex replace", "A", "", "x", "y"),
+             step("Date parts", "Day", "P", "Y"), step("Fill blanks down", "A"), step("Delete blank rows"),
+             step("Delete column", "A"))
+
+    for source in (path, not_calculated):
+
+        def go():
+            output = t.tmp / "out.xlsx"
+            output.unlink(missing_ok=True)
+            t.same(run_file(t, source, ("", 1, steps), output)[1], "OK", source.name)
+
+        keeps_clipboard(t, go, source.name)
+
+
+def text_kinds(t):
+    """Texts that Excel would read as something else, in a column of texts and beside other kinds of cells."""
+    texts = ["007", "1/2", "=A1", "TRUE", "5%", "#N/A", "'x", " 12 ", "a\nb"]
+    long = "z" * 32767
+    last = len(texts) + 1
+
+    def change(sheet):
+        for column in "ABC":
+            sheet.Range(f"{column}{last + 1}").Formula = '=""'
+
+        sheet.Range(f"B{last + 2}").Formula = "=NA()"
+        sheet.Range(f"B{last + 3}").Formula = "=1=1"
+        sheet.Range(f"B{last + 4}").Value2 = 46000.5
+        sheet.Range(f"B{last + 4}").NumberFormat = "yyyy-mm-dd hh:mm"
+        sheet.Range(f"B{last + 5}").Value2 = 1.23456789
+        sheet.Range(f"B{last + 5}").Style = "Currency"
+        sheet.Range(f"C2:C{last}").NumberFormat = "@"
+
+        # the tools that change texts refuse a column with such a long one
+        sheet.Range("E1:F2").Value = (("Long", "Long mixed"), (long, long))
+        sheet.Range("F3").Value = 1
+
+    path = make(t, "a.xlsx", [["Texts", "Mixed", "As text", "D"], *([text] * 3 + [1] for text in texts)], change)
+
+    def read(cells):
+        return [[(cells(row, column).Value2, cells(row, column).WrapText) for row in range(1, last + 5)]
+                for column in range(1, 4)], cells(1, 5).Value2 == long, cells(1, 6).Value2 == long
+
+    def cells(*steps):
+        got = run(t, path, *steps)
+        t.same(got[1], "OK", got[5])
+
+        return saved(t, f"A2:C{last + 5}", read)
+
+    kept = [*texts, ""]
+    blank = [None] * 4
+    others = [-2146826246, True, 46000.5, 1.23456789]
+
+    def expected(texts_now):
+        return [[(value, False) for value in texts_now + rest] for rest in (blank, others, blank)], True, True
+
+    t.same(cells(step("Rename column", "D", "New")), expected(kept), "copied")
+
+    # a later step neither sees nor loses the apostrophe that keeps a text
+    find = [step("Find and replace", name, "", "7", "8") for name in ("Texts", "Mixed", "As text")]
+    t.same(cells(*find), expected(["008", *kept[1:]]), "find and replace")
+
+
+def dates_in_place(t):
+    def change(sheet):
+        sheet.Range("A3").Value2 = 46000.5
+        sheet.Range("A3").NumberFormat = "dd/mm/yyyy hh:mm"
+        sheet.Range("A4").Formula = '=""'
+
+    path = make(t, "a.xlsx", [["Day", "B"], ["1/2/2026", "x"], [None, "x"], [None, "x"], ["2/2/2026", "x"]], change)
+
+    def read(cells):
+        return [(cells(row, 1).Value2, cells(row, 1).NumberFormat) for row in range(1, 5)]
+
+    t.same(run(t, path, step("Read text as dates", "Day", "", "dmy")), ok(path, 4, 4), "result")
+    t.same(saved(t, "A2:A5", read),
+           [(46054, "yyyy-mm-dd"), (46000.5, "yyyy-mm-dd hh:mm"), (None, "General"), (46055, "yyyy-mm-dd")], "cells")
 
 
 def formulas(t):
@@ -731,6 +829,9 @@ def copy_of_sheet(t):
 
 # "file/" names are taken in recipe.py
 CASES = {
+    "run/clipboard": clipboard,
+    "run/text kinds": text_kinds,
+    "run/dates in place": dates_in_place,
     "run/formulas": formulas,
     "run/stored values": stored_values,
     "run/blank in array": blank_in_array,

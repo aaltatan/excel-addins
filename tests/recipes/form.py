@@ -8,6 +8,7 @@ from pathlib import Path
 
 FOLDERS = runpy.run_path(str(Path(__file__).with_name("folders.py")))
 log_of, names = FOLDERS["log_of"], FOLDERS["names"]
+keeps_clipboard = runpy.run_path(str(Path(__file__).with_name("files.py")))["keeps_clipboard"]
 
 FIRST = "(first sheet)"
 YES, NO = 6, 7
@@ -669,10 +670,10 @@ def saving(t):
         old = digest(saved)
         f.run("Choose", "cboSheet", 1)
         f.add("Delete column", "Code")
-        question = f'There is already a recipe named "{arabic}". Replace it?'
-        t.same("Replace it?" in f.click("btnSave", arabic, NO), True, question)
+        question = f'There is already a file named "{arabic}.xlsx" in the recipe folder. Replace it?'
+        t.same(f.click("btnSave", arabic, NO), question, "asked")
         t.same(digest(saved), old, "kept")
-        t.same("Replace it?" in f.click("btnSave", arabic, YES), True, "asked again")
+        t.same(f.click("btnSave", arabic, YES), question, "asked again")
         t.same(t.run("LoadRecipe", str(saved))[1:3] + (len(t.run("LoadRecipe", str(saved))[3]),), ("Main", 1, 2), "replaced")
         t.same(names(f.folder), [f"{arabic}.xlsx"], "nothing left over")
 
@@ -853,23 +854,41 @@ def errors(t):
         t.same((f.run("OpenForms"), len(f.cells())), (1, 3), "the form and the copy stay")
 
 
-def manual_mode(t):
-    """The user's calculation mode, and a workbook without changes."""
-    mine = make(t, "mine.xlsx", ("S", [["a"], ["b"]]))
-    book = t.app.Workbooks.Open(str(mine))
-    t.app.Calculation = MANUAL
-    book.Saved = True
+def user_workbook(t):
+    """The user's calculation mode, and a workbook without changes that recalculates each time."""
+    path = people(t)
+    book = t.app.Workbooks.Open(str(make(t, "mine.xlsx", ("S", [["a"], ["b"]]))))
+    book.Worksheets(1).Range("C1").Formula = "=NOW()"
 
     try:
-        with form(t) as f:
-            f.sample(people(t))
-            f.add("Clean text", "Name", [1])
-            t.same((t.app.Calculation, book.Saved), (MANUAL, True), "after a step")
-            f.click("btnRemoveLast")
-            t.same((t.app.Calculation, book.Saved), (MANUAL, True), "after Remove last")
+        for mode in (MANUAL, AUTOMATIC):
+            t.app.Calculation = mode
+
+            with form(t) as f:
+                for label, action in (
+                    ("the sample", lambda: f.sample(path)),
+                    ("a step", lambda: f.add("Clean text", "Name", [1])),
+                    ("a refused step", lambda: f.add("Read text as dates", "Name", [0])),
+                    ("Remove last", lambda: f.click("btnRemoveLast")),
+                ):
+                    book.Saved = True
+                    action()
+                    t.same((t.app.Calculation, book.Saved), (mode, True), f"after {label}")
 
     finally:
         t.app.Calculation = AUTOMATIC
+
+
+def clipboard(t):
+    with form(t) as f:
+        f.sample(people(t))
+        f.add("Clean text", "Name", [1])
+
+        def add_and_remove():
+            t.same(f.add("Read text as dates", "Date", [0]), "", "added")
+            f.click("btnRemoveLast")
+
+        keeps_clipboard(t, add_and_remove, "building")
 
 
 def shortcut(t):
@@ -909,7 +928,8 @@ CASES = {
     "form/run while building": run_while_building,
     "form/stopping": stopping,
     "form/errors": errors,
-    "form/manual mode": manual_mode,
+    "form/user workbook": user_workbook,
+    "form/clipboard": clipboard,
     "form/shortcut": shortcut,
     "form/log kept": log_kept,
 }
