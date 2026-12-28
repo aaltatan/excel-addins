@@ -81,7 +81,7 @@ Limits:
   region writes them. Without a new column it turns the column's texts into Text cells, and drops an
   apostrophe at their start. Numbers that match become texts.
 - **Clean text**, **Remove characters** and **Find and replace** also drop an apostrophe at the start
-  of the texts they change.
+  of the texts they change. They fail on a column with a text over about 8,200 characters.
 - **Delete column** also removes what stands above the header.
 - **During a run, and while building,** open workbooks may recalculate.
 

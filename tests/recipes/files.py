@@ -2,6 +2,7 @@ import hashlib
 import re
 import threading
 import zipfile
+from html import escape, unescape
 
 import win32clipboard
 
@@ -226,6 +227,15 @@ def text_kinds(t):
     t.same(cells(*find), expected(["008", *kept[1:]]), "find and replace")
 
 
+def long_texts(t):
+    """Excel refuses to write a text over 8,192 characters that looks like a formula, even in a Text cell."""
+    texts = [first + "z" * 9000 for first in "=+-@'z"]
+    path = make(t, "a.xlsx", [["A", "B"], *([text, "x"] for text in texts)])
+
+    t.same(run(t, path, step("Rename column", "B", "New")), ok(path, 6, 6), "result")
+    t.same(saved(t, "A2:A7") == [[text] for text in texts], True, "texts")
+
+
 def dates_in_place(t):
     def change(sheet):
         sheet.Range("A3").Value2 = 46000.5
@@ -240,6 +250,97 @@ def dates_in_place(t):
     t.same(run(t, path, step("Read text as dates", "Day", "", "dmy")), ok(path, 4, 4), "result")
     t.same(saved(t, "A2:A5", read),
            [(46054, "yyyy-mm-dd"), (46000.5, "yyyy-mm-dd hh:mm"), (None, "General"), (46055, "yyyy-mm-dd")], "cells")
+
+
+US_FORMATS = {
+    "Dollars": (164, '"$"#,##0.00'),
+    "Accounting": (44, '_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)'),
+    "Dollars id 7": (7, '"$"#,##0.00_);\\("$"#,##0.00\\)'),
+    "Euro": (165, '[$\u20ac-2]\\ #,##0.00'),
+    "Brackets": (166, "#,##0.00_);(#,##0.00)"),
+    "Time": (167, "h:mm"),
+    "Day": (168, "m/d/yyyy"),
+}
+
+
+def us_file(t):
+    """A file as Excel on an American computer writes it. Here Excel takes its "$" for the local currency in NumberFormat."""
+    names = list(US_FORMATS)
+
+    def change(sheet):
+        for column in range(1, len(names) + 1):
+            # one decimal more for each column: the format to be replaced in the file
+            sheet.Range(sheet.Cells(2, column), sheet.Cells(4, column)).NumberFormat = "0.00000" + "0" * column
+
+    made = make(t, "made.xlsx", [names, [46027.25] * 7, [-1234.5] * 5 + [0.75, 46028], [None] * 7, ["x"] * 7], change)
+    path = t.tmp / "us.xlsx"
+
+    with zipfile.ZipFile(made) as source, zipfile.ZipFile(path, "w") as target:
+        for name in source.namelist():
+            data = source.read(name)
+
+            if name == "xl/styles.xml":
+                text = data.decode()
+
+                for column, (number, code) in enumerate(US_FORMATS.values(), 1):
+                    old = re.search(rf'<numFmt numFmtId="(\d+)" formatCode="0\.0{{{column + 5}}}"/>', text)
+                    text = text.replace(old[0], f'<numFmt numFmtId="n{number}" formatCode="{escape(code)}"/>')
+                    text = text.replace(f'numFmtId="{old[1]}"', f'numFmtId="n{number}"')
+
+                data = text.replace('numFmtId="n', 'numFmtId="').encode()
+
+            target.writestr(name, data)
+
+    return path
+
+
+def codes_in(path):
+    """{cell: number format} as the file itself holds them, without the General and Text ones. Excel adds backslashes."""
+    with zipfile.ZipFile(path) as file:
+        styles, sheet = (file.read(f"xl/{name}.xml").decode() for name in ("styles", "worksheets/sheet1"))
+
+    codes = {number: unescape(code).replace("\\", "") for number, code in re.findall(r'<numFmt numFmtId="(\d+)" formatCode="([^"]*)"', styles)}
+    used = re.findall(r'<xf numFmtId="(\d+)"', re.search(r"<cellXfs.*?</cellXfs>", styles, re.S)[0])
+    cells = {cell: used[int(style)] for cell, style in re.findall(r'<c r="(\w+)" s="(\d+)"', sheet)}
+
+    return {cell: codes.get(number, number) for cell, number in cells.items() if number not in ("0", "49")}
+
+
+def shown(t, sheet, rows=5):
+    cells = sheet.Range(sheet.Cells(1, 1), sheet.Cells(rows, len(US_FORMATS)))
+    cells.ColumnWidth = 60
+
+    return [[cells(row, column).Text for column in range(1, len(US_FORMATS) + 1)] for row in range(1, rows + 1)]
+
+
+def us_formats(t):
+    path = us_file(t)
+    book = t.app.Workbooks.Open(str(path), 0, True)
+    expected = shown(t, book.Worksheets(1))
+    book.Close(False)
+    codes = codes_in(path)
+    t.same("$" in expected[1][0], True, f"the source shows {expected[1]}")
+    t.same(len(codes), 21, "formatted cells of the source")
+
+    # none of these changes a number, but some tools write the whole column again
+    for one_step in (
+        step("Clean text", "Dollars", "", "trim", "keep"),
+        step("Remove characters", "Accounting", "", "spaces"),
+        step("Find and replace", "Dollars id 7", "", "q", "z"),
+        step("Regex replace", "Dollars", "", "q", "z"),
+        step("Regex replace", "Accounting", "", "q", "z"),
+        step("Rename column", "Day", "Day"),
+    ):
+        label = f"{one_step[0]}, {one_step[1]}"
+        t.same(run(t, path, one_step)[1], "OK", label)
+        got = codes_in(t.tmp / "out.xlsx")
+        t.same({cell: got.get(cell) for cell in codes if got.get(cell) != codes[cell]}, {}, f"{label}: formats in the file")
+        t.same(saved(t, "A1", lambda cell: shown(t, cell.Worksheet)), expected, f"{label}: shown")
+
+        message, book = t.run("CopyOfSheet", str(path), "")
+        t.same(tuple(t.run("TryStep", book, 1, ("", *one_step), 1)), ("", 0), f"{label}: trial")
+        t.same(shown(t, book.Worksheets(1)), expected, f"{label}: shown after the trial")
+        book.Close(False)
 
 
 def formulas(t):
@@ -831,7 +932,9 @@ def copy_of_sheet(t):
 CASES = {
     "run/clipboard": clipboard,
     "run/text kinds": text_kinds,
+    "run/long texts": long_texts,
     "run/dates in place": dates_in_place,
+    "run/us formats": us_formats,
     "run/formulas": formulas,
     "run/stored values": stored_values,
     "run/blank in array": blank_in_array,

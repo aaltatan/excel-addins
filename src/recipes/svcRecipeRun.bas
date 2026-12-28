@@ -28,6 +28,9 @@ Private Const LONGEST_PATH As Long = 218
 ' Excel's own limit for the text of a cell
 Private Const LONGEST_TEXT As Long = 32767
 
+' and for a formula, also for a text that only looks like one
+Private Const LONGEST_FORMULA As Long = 8192
+
 Private Const NO_ROWS As String = "The sheet holds no rows under its header."
 
 ' Runs a recipe (LoadRecipe's result) on one file and saves what it leaves as a new .xlsx.
@@ -314,6 +317,7 @@ Private Sub WriteValues(ByRef cellValues As Variant, ByVal target As Range, ByVa
     Dim longRow As Variant
     Dim rowIndex As Long
     Dim cellText As String
+    Dim needsPrefix As Boolean
 
     Set longTexts = CreateObject("Scripting.Dictionary")
 
@@ -322,7 +326,11 @@ Private Sub WriteValues(ByRef cellValues As Variant, ByVal target As Range, ByVa
         If VarType(cellValues(rowIndex, 1)) = vbString Then
             cellText = cellValues(rowIndex, 1)
 
-            If Not isAllText Or cellText = "" Or Left$(cellText, 1) = "'" Then
+            needsPrefix = Not isAllText Or cellText = "" Or Left$(cellText, 1) = "'"
+
+            If Len(cellText) > LONGEST_FORMULA Then needsPrefix = needsPrefix Or (cellText Like "[=+@-]*")
+
+            If needsPrefix Then
 
                 If Len(cellText) = LONGEST_TEXT Then longTexts.Add rowIndex, cellText
 
@@ -347,18 +355,21 @@ Private Sub WriteValues(ByRef cellValues As Variant, ByVal target As Range, ByVa
 
 End Sub
 
-' The number formats of one column, halved until each part has a single one.
+' The number formats of one column, halved until each part has a single one. NumberFormatLocal, as
+' NumberFormat takes a "$" in the file for this computer's currency.
 Private Sub WriteFormats(ByVal original As Range, ByVal target As Range)
 
     Dim cellFormat As Variant
     Dim half As Long
 
-    cellFormat = original.NumberFormat
+    cellFormat = original.NumberFormatLocal
 
     ' Null when the cells differ
     If Not IsNull(cellFormat) Then
 
-        If IsNull(target.NumberFormat) Or target.NumberFormat <> cellFormat Then target.NumberFormat = cellFormat
+        If IsNull(target.NumberFormatLocal) Or target.NumberFormatLocal <> cellFormat Then
+            target.NumberFormatLocal = cellFormat
+        End If
 
         Exit Sub
     End If
@@ -677,7 +688,8 @@ Private Function EmptyResultsOf(ByVal sheet As Worksheet) As Collection
 
 End Function
 
-' The clipboard copy took only the rows a filter shows. WriteCopy takes them all.
+' A filter that cannot be cleared, on a protected sheet, refuses the file: the user is told, instead
+' of getting rows that they do not see. The copy itself does not need it: it takes hidden rows too.
 Private Function ClearFilters(ByVal sheet As Worksheet) As String
 
     Dim table As ListObject
