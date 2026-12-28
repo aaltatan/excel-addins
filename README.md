@@ -20,6 +20,11 @@ for example Ctrl+Shift+G (Workbook Statistics) and Ctrl+Shift+P.
 Requirements: Excel for Windows (desktop) with macros. The add-ins don't work in Excel for the
 web or on a Mac.
 
+## Keys (Advanced Copy)
+
+Every button has a key, shown in brackets under it: `[C]` copies, `[Shift+T]` opens Copy into a table. The
+keys work on every tab, except while you type in a box: press Tab to leave the box first.
+
 ## Find similar names (Advanced Copy)
 
 - **Algorithm:** Similarity takes every name that reaches the minimum score. The others are those of
