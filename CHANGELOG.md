@@ -5,7 +5,8 @@
 ### Changed
 
 - **Advanced Copy:** in Copy into a table, you add a row for each column to copy and set it there, instead
-  of choosing a line in a list of all the columns.
+  of choosing a line in a list of all the columns. Columns with the same name in the source and the table
+  have their row from the start.
 - **Advanced Copy:** in Copy into a table, a filled cell keeps its content unless you choose Replace, Sum or
   Join. Before, it was replaced.
 - **Date Picker:** on a cell that holds only a year, such as 2025, it starts on 1 January of that year

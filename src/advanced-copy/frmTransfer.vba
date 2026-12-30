@@ -2,8 +2,9 @@
 ' frmTransfer - the window of Copy into a table: which table, which key, and what
 ' each table column takes from the source. svcTransfer does the copy.
 '
-' Opened by frmAdvancedCopy (btnTransfer): Prepare, then Show. The keys start empty and
-' the map is one empty row: the user adds a row (clsTransferRow) for each column to copy.
+' Opened by frmAdvancedCopy (btnTransfer): Prepare, then Show. The keys start empty. The
+' map has a row (clsTransferRow) for each table column with the name of a source column, or
+' one empty row when there is none; the user adds the others.
 ' A copy that was cancelled leaves the window open, so the rows are not lost.
 '
 ' Row n is always the n-th from the top. Removing one moves the values below it up and
@@ -136,7 +137,7 @@ Failed:
 
 End Sub
 
-' A new table: no key, and one empty row.
+' A new table: no key, and the rows of the same names.
 Private Sub cboTable_Change()
 
     Dim target As ListObject
@@ -162,7 +163,11 @@ Private Sub cboTable_Change()
     Next row
 
     shownRows = 0
-    ShowNextRow
+
+    If Not target Is Nothing Then AddSameNames target
+
+    If shownRows = 0 Then ShowNextRow
+
     RefreshRows
 
     Exit Sub
@@ -180,14 +185,26 @@ Private Sub cboTargetKey_Exit(ByVal Cancel As MSForms.ReturnBoolean)
 End Sub
 
 ' The key names the rows, so no row fills it. Not in its Change: arrow keys pass over
-' other columns, and each would leave its row.
+' other columns, and each would leave its row. A row the user has not touched goes whole.
 Public Sub ApplyKey()
 
     Dim number As Long
 
+    If cboTargetKey.ListIndex < 0 Then Exit Sub
+
     For number = 1 To shownRows
 
-        If rows(number).TableColumn = cboTargetKey.ListIndex Then rows(number).TableColumn = -1
+        If rows(number).TableColumn = cboTargetKey.ListIndex Then
+
+            If rows(number).AddedByName Then
+                TakeOut number
+            Else
+                rows(number).TableColumn = -1
+            End If
+
+            Exit For
+        End If
+
     Next number
 
     RefreshRows
@@ -197,6 +214,33 @@ End Sub
 '------------------------------------------------------------------------------
 ' The rows
 '------------------------------------------------------------------------------
+
+' A row for each table column with the name of a source column, capital or small letters alike.
+Private Sub AddSameNames(ByVal target As ListObject)
+
+    Dim column As ListColumn
+    Dim index As Long
+
+    For Each column In target.ListColumns
+        index = IndexOf(Trim$(column.Name), sourceHeaders, vbTextCompare)
+
+        If index >= 0 Then
+            ShowNextRow
+            filling = True
+
+            With rows(shownRows)
+                .TableColumn = column.Index - 1
+                .SourceList.ListIndex = index
+                .SourceGuessed = True
+                .AddedByName = True
+            End With
+
+            filling = False
+        End If
+
+    Next column
+
+End Sub
 
 ' One more empty row. RefreshRows then fills its list of columns.
 Private Sub ShowNextRow()
@@ -291,12 +335,27 @@ End Sub
 
 Public Sub RemoveRow(ByVal number As Long)
 
-    Dim index As Long
-
     On Error GoTo Failed
 
     ' a list with the focus is drawn at its old place when the frame gets shorter
     If Me.Visible Then btnClose.SetFocus
+
+    TakeOut number
+    RefreshRows
+    GoToRow IIf(number < shownRows, number, shownRows)
+
+    Exit Sub
+
+Failed:
+    filling = False
+    coreErrors.HandleFailure TITLE
+
+End Sub
+
+' The rows below move up. RefreshRows then fills their lists of columns.
+Private Sub TakeOut(ByVal number As Long)
+
+    Dim index As Long
 
     filling = True
 
@@ -311,14 +370,7 @@ Public Sub RemoveRow(ByVal number As Long)
         shownRows = shownRows - 1
     End If
 
-    RefreshRows
-    GoToRow IIf(number < shownRows, number, shownRows)
-
-    Exit Sub
-
-Failed:
     filling = False
-    coreErrors.HandleFailure TITLE
 
 End Sub
 
@@ -364,6 +416,8 @@ Public Sub ColumnChosen(ByVal number As Long)
 
     If row.ColumnList.ListIndex < 0 Then Exit Sub
 
+    row.AddedByName = False
+
     ' not .Text, which gives a line break in a header as CR LF
     chosen = row.ColumnList.List(row.ColumnList.ListIndex)
     row.TableColumn = IndexOf(chosen, cboTargetKey.List, vbBinaryCompare)
@@ -387,13 +441,19 @@ End Sub
 
 Public Sub SourceChosen(ByVal number As Long)
 
-    If Not filling Then rows(number).SourceGuessed = False
+    If filling Then Exit Sub
+
+    rows(number).SourceGuessed = False
+    rows(number).AddedByName = False
 
 End Sub
 
 Public Sub RuleChosen(ByVal number As Long)
 
-    If Not filling Then RefreshRows
+    If filling Then Exit Sub
+
+    rows(number).AddedByName = False
+    RefreshRows
 
 End Sub
 

@@ -27,6 +27,9 @@ Public TableColumn As Long
 ' True when the source was filled in by its name, not chosen by the user
 Public SourceGuessed As Boolean
 
+' True for a row the form added by itself, until the user changes it
+Public AddedByName As Boolean
+
 Private form As frmTransfer
 Private rowNumber As Long
 
@@ -81,6 +84,7 @@ Public Sub Clear()
 
     TableColumn = -1
     SourceGuessed = False
+    AddedByName = False
     SourceList.ListIndex = -1
     RuleList.ListIndex = svcTransfer.WHEN_KEEP
 
@@ -90,6 +94,7 @@ Public Sub TakeFrom(ByVal other As clsTransferRow)
 
     TableColumn = other.TableColumn
     SourceGuessed = other.SourceGuessed
+    AddedByName = other.AddedByName
     SourceList.ListIndex = other.SourceList.ListIndex
     RuleList.ListIndex = other.RuleList.ListIndex
 

@@ -13,8 +13,8 @@ each column to fill, and sets everything in that row.
 **What would make it a failure even if it works:** a new row that is no faster to fill than a line of
 the old map, or a row that is ignored without the user being told.
 
-**Not included:** saved mappings (decided: the mapping is different each time), linking all the columns
-with the same name at once, and changing the order of the rows.
+**Not included:** saved mappings (decided: the mapping is different each time), and changing the order of
+the rows.
 
 ## Approaches
 
@@ -36,7 +36,9 @@ Table column        Takes from          When filled
 [ Add ]
 ```
 
-- **Start:** one empty row. Nothing is linked, as before. Choosing another table starts again so.
+- **Start (decided later on 2026-12-31):** a row for each table column with the name of a source column,
+  capital or small letters alike, on Keep. One empty row when there is none. Choosing another table starts
+  again so.
 - **Add (decided):** makes an empty row at the end, scrolls to it and puts the cursor in its first list.
   It is off when there are as many rows as table columns without the key (found while planning).
 - **x:** removes the row, and the rows below move up. Removing the only row empties it.
@@ -60,6 +62,8 @@ Table column        Takes from          When filled
 4. Choosing as the key a column that a row already uses empties that row's table column, so rule 2
    catches it (my call: today such a link is dropped without a word). This happens on leaving the key
    list, or on Copy, so that arrow keys passing over a column empty nothing (found while planning).
+   A row the form added by itself, and the user has not changed, is removed instead: the key has the same
+   name on both sides most of the time, and its row would stop every copy (my call).
 5. A cancelled copy leaves the window open with its rows.
 
 ## For the builder
