@@ -34,6 +34,12 @@ Public Sub Fill(ByVal name As String, ByVal value As Variant)
 
 End Sub
 
+Public Sub Pick(ByVal name As String, ByVal index As Long)
+
+    frmTransfer.Controls(name).ListIndex = index
+
+End Sub
+
 Public Sub AddRow()
 
     frmTransfer.btnAdd_Click
@@ -241,6 +247,20 @@ def same_name(case):
         run("Fill", "cboFrom1", "Memo")
         run("Fill", "cboColumn1", "Total")
         case.same(run("Map"), "Total<Memo:Keep", "the user's choice stays")
+
+
+def line_break_in_header(case):
+    """The text of a list gives a line break as CR LF, its items as the cell has it."""
+    case.put("A1", [["Name", "Net\nAmount"], ["Ali", 5]])
+    case.put("H1", [["Name", "Net\nAmount"], ["Ali", None]])
+    table = case.ws.ListObjects.Add(SOURCE, case.ws.Range("H1:I2"), None, YES)
+
+    with window(case) as run:
+        open_with_key(case, run)
+        run("Pick", "cboColumn1", 0)
+        case.same([run("Shown", name) for name in ("cboColumn1", "cboFrom1")], ["Net\r\nAmount"] * 2, "chosen, and its source")
+        case.same(run("ClickCopy_"), "1 cell written.", "message")
+        case.same(table.DataBodyRange.Cells(1, 2).Value, 5, "value")
 
 
 def used_columns(case):
@@ -469,5 +489,5 @@ def own_row(case):
 
 
 CASES = {f"copy_into_table_form/{function.__name__}": function for function in (
-    starting_map, same_name, used_columns, removing, half_filled, key_takes_column, other_table, many_rows, reopened,
+    starting_map, same_name, line_break_in_header, used_columns, removing, half_filled, key_takes_column, other_table, many_rows, reopened,
     changing, one_column, cancelled_keeps_map, refusals, from_the_toolbox, layout, own_row)}

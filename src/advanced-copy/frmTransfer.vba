@@ -354,16 +354,22 @@ Public Sub ColumnChosen(ByVal number As Long)
 
     Dim index As Long
     Dim row As clsTransferRow
+    Dim chosen As String
 
     If filling Then Exit Sub
 
     On Error GoTo Failed
 
     Set row = rows(number)
-    row.TableColumn = IndexOf(row.ColumnList.Text, cboTargetKey.List, vbBinaryCompare)
+
+    If row.ColumnList.ListIndex < 0 Then Exit Sub
+
+    ' not .Text, which gives a line break in a header as CR LF
+    chosen = row.ColumnList.List(row.ColumnList.ListIndex)
+    row.TableColumn = IndexOf(chosen, cboTargetKey.List, vbBinaryCompare)
 
     If row.SourceGuessed Or row.SourceList.ListIndex < 0 Then
-        index = IndexOf(Trim$(row.ColumnList.Text), sourceHeaders, vbTextCompare)
+        index = IndexOf(Trim$(chosen), sourceHeaders, vbTextCompare)
         filling = True
         row.SourceList.ListIndex = index
         row.SourceGuessed = (index >= 0)
