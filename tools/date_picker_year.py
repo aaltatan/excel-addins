@@ -1,5 +1,5 @@
-"""Start the date picker on 1 January when the cell holds only a year (2025), and show the date it
-writes as a date in a cell with a number format.
+"""Start the date picker on 1 January when the cell holds only a year (2025), and give the cell
+it writes to a date format.
 
 date_picker_year.py             builds build/Date Picker.xlam from addins/, for check.py date-picker
 date_picker_year.py --publish   moves the built (and checked) file to addins/
@@ -31,8 +31,8 @@ CHANGES = [
         "' CHANGED 2026-12-30 (asked by the user)\n"
         "'   * A cell holding only a year starts the form on 1 January of that year (it\n"
         "'     started on today).\n"
-        "'   * A date written into a cell with a number format showed as 45658; the cell\n"
-        "'     now gets yyyy-mm-dd. Date and text formats stay.\n"
+        "'   * A cell with a number, text or time format gets yyyy-mm-dd with the date (it\n"
+        "'     showed 45658, a text or 0:00). A format that shows a date stays.\n"
         "'\n"
         "' KNOWN ISSUES\n",
     ),
@@ -51,15 +51,24 @@ CHANGES = [
     ),
     (
         FORM,
+        "    On Error GoTo Failed\n"
+        "\n"
         "    ActiveCell.Value = CurrentDate()\n"
         "    Unload Me\n",
-        "    ActiveCell.Value = CurrentDate()\n"
-        "\n"
         "    ' a protected sheet can refuse the format: the date is written all the same\n"
         "    On Error Resume Next\n"
         "\n"
-        "    ' a number here means that the cell's format does not show a date\n"
-        "    If IsNumeric(ActiveCell.Value) Then ActiveCell.NumberFormat = \"yyyy-mm-dd\"\n"
+        "    ' before writing, or the cell keeps the date as text\n"
+        '    If ActiveCell.NumberFormat = "@" Then ActiveCell.NumberFormat = "yyyy-mm-dd"\n'
+        "\n"
+        "    On Error GoTo Failed\n"
+        "\n"
+        "    ActiveCell.Value = CurrentDate()\n"
+        "\n"
+        "    On Error Resume Next\n"
+        "\n"
+        "    ' a number here means that the cell's format does not show a date (a time format too)\n"
+        '    If IsNumeric(ActiveCell.Value) Then ActiveCell.NumberFormat = "yyyy-mm-dd"\n'
         "\n"
         "    On Error GoTo Failed\n"
         "\n"

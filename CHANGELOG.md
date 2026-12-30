@@ -11,7 +11,8 @@
   Join. Before, it was replaced.
 - **Date Picker:** on a cell that holds only a year, such as 2025, it starts on 1 January of that year
   instead of today.
-- **Date Picker:** in a cell with a number format, the date shows as a date, not as a number such as 45658.
+- **Date Picker:** a cell with a number, text or time format gets a date format with the date. It showed a
+  number such as 45658, or kept the date as text.
 
 ## 1.2.0 (2026-12-28)
 

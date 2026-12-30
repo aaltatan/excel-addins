@@ -70,7 +70,9 @@ WRITES = [
     ("0%", "yyyy-mm-dd"),
     ("dd/mm/yyyy", "dd/mm/yyyy"),
     ("yyyy", "yyyy"),
-    ("@", "@"),
+    ("mmmm", "mmmm"),
+    ("h:mm", "yyyy-mm-dd"),
+    ("@", "yyyy-mm-dd"),
 ]
 
 
@@ -111,14 +113,10 @@ def write(case):
     def check(cell, run):
         for number_format, expected in WRITES:
             # in a date format 2025 would be a day in 1905
-            fill(cell, 45658 if "y" in number_format else 2025, number_format)
+            fill(cell, 45658 if number_format in ("dd/mm/yyyy", "yyyy", "mmmm") else 2025, number_format)
             run("EnterDate")
 
-            if number_format == "@":
-                case.same(isinstance(cell.Value2, str), True, "a text cell stays text")
-
-            else:
-                case.same(cell.Value2, 45658.0, f"{number_format}: the date")
+            case.same(cell.Value2, 45658.0, f"{number_format}: the date")
 
             if expected:
                 case.same(cell.NumberFormat, expected, f"{number_format}: the format")
