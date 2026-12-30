@@ -16,6 +16,12 @@ SHARED_SOURCE = ROOT / "addins" / "Advanced Copy.xlam"
 
 # references: (GUID, major, minor)
 ADDINS = {
+    "path-picker": {
+        "title": "Path Picker",
+        "section": "PathPicker",
+        "shared": ["coreAppState", "coreErrors", "coreMemory", "coreRange", "coreUndo"],
+        "references": [],
+    },
     "reconciler": {
         "title": "Reconciler",
         "section": "Reconciler",

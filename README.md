@@ -1,6 +1,6 @@
 # Excel add-ins
 
-Ten small Excel add-ins (`.xlam`) for working faster in worksheets. Each one opens a form
+Eleven small Excel add-ins (`.xlam`) for working faster in worksheets. Each one opens a form
 with a keyboard shortcut and is independent. Install only the ones you want.
 
 | Add-in | Shortcut | What it does | Download |
@@ -12,6 +12,7 @@ with a keyboard shortcut and is independent. Install only the ones you want.
 | Time Picker | Ctrl+Shift+T | Pick a time into the active cell | [Time Picker.xlam](addins/Time%20Picker.xlam) |
 | Date Time Picker | Ctrl+Shift+Q | Pick a date and a time into the active cell | [Date Time Picker.xlam](addins/Date%20Time%20Picker.xlam) |
 | Input As String | Ctrl+Shift+A | Type a value that is stored as text, for example `007` keeps its zeros | [Input As String.xlam](addins/Input%20As%20String.xlam) |
+| Path Picker | Ctrl+Shift+H | Pick files or a folder and write the path into the active cell, in Windows (`C:\Users\me`) or Git Bash (`/c/Users/me`) format | [Path Picker.xlam](addins/Path%20Picker.xlam) |
 | Reconciler | Ctrl+Shift+M | Match two tables by amount, such as a bank statement and a ledger, and report what agrees and what doesn't | [Reconciler.xlam](addins/Reconciler.xlam) |
 | Recipes | Ctrl+Shift+E | Save the cleaning steps of a file that comes every month, then run them on new files or a whole folder | [Recipes.xlam](addins/Recipes.xlam) |
 | Functions | – | Worksheet functions such as `=zfill()`, `=unique()`, `=dateDifference()`, `=sumEvens()` | [Functions.xlam](addins/Functions.xlam) |
@@ -51,6 +52,13 @@ Copies several columns at once into an Excel table, on the rows with the same ke
 
 If one record is not in the table, nothing is written and the missing records are listed. **Leave it
 out, copy the rest** copies the others. Keys must be exactly the same, and Ctrl+Z undoes the copy.
+
+## Path Picker
+
+- **F** picks files, **D** picks a folder, **Esc** closes the window. The last format is remembered.
+- Several files go down the column from the active cell, one per row, hidden rows included. Filled cells
+  are replaced, and Ctrl+Z puts them back.
+- Paths are written without quotes: in Git Bash, put quotes around a path with spaces.
 
 ## Reconciler
 
@@ -111,7 +119,7 @@ Limits:
 
 ## Install
 
-### Option 1: script (all ten at once)
+### Option 1: script (all eleven at once)
 
 1. Download this repository: **Code › Download ZIP**, and extract it.
 2. Close Excel.

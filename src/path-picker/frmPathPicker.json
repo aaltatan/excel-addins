@@ -1,0 +1,12 @@
+{
+    "caption": "Path Picker",
+    "width": 216,
+    "height": 82,
+    "controls": [
+        {"type": "CommandButton", "name": "btnFile", "caption": "File… [F]", "left": 6, "top": 30, "width": 94, "height": 22, "tip": "Picks one or more files. Several go down the column, one per row", "default": true},
+        {"type": "CommandButton", "name": "btnFolder", "caption": "Folder… [D]", "left": 104, "top": 30, "width": 94, "height": 22, "tip": "Picks one folder"},
+        {"type": "Label", "name": "lblFormat", "caption": "Format", "left": 6, "top": 9, "width": 40, "height": 12},
+        {"type": "OptionButton", "name": "optWindows", "caption": "Windows", "left": 48, "top": 6, "width": 64, "height": 16, "tip": "C:\\Users\\me\\file.txt", "group": "Format", "default": true},
+        {"type": "OptionButton", "name": "optBash", "caption": "Bash", "left": 116, "top": 6, "width": 64, "height": 16, "tip": "Git Bash: /c/Users/me/file.txt", "group": "Format"}
+    ]
+}
