@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- **Path Picker** (new add-in, Ctrl+Shift+H): pick files or a folder, and their paths go into the active
+  cell and the cells below it, in Windows or Git Bash format.
+
 ### Changed
 
 - **Advanced Copy:** in Copy into a table, you add a row for each column to copy and set it there, instead
