@@ -5,6 +5,9 @@ from contextlib import contextmanager
 SOURCE = 1  # xlSrcRange
 YES = 1  # xlYes
 
+# what the window opens with for tables()
+SAME_NAMES = "Name<Name:Keep|paid<Paid:Keep|Total<Total:Keep"
+
 # (module, line, what the copy has in its place)
 CHANGES = [
     ("coreMemory", "Private Const SECTION_NAME As String =", 'Private Const SECTION_NAME As String = "AdvancedCopyTests"'),
@@ -128,8 +131,7 @@ Public Sub LinkPaid()
 
     Fill "cboTargetKey", "Name"
     Fill "cboSourceKey", "Name"
-    Fill "cboColumn1", "paid"
-    Fill "cboFrom1", "Paid"
+    LeaveKey
     Fill "cboRule1", "Replace"
 
 End Sub
@@ -199,12 +201,18 @@ def link(run, row, column, source, filled="Replace"):
     run("Fill", f"cboRule{row}", filled)
 
 
+def clear_rows(run):
+    while run("Map") != "<:Keep":
+        run("Remove", 1)
+
+
 def open_with_key(case, run):
     """The window, with Name as the key on both sides and one empty row."""
     run("OpenWindow", case.ws.Range("A1"))
     run("Fill", "cboTargetKey", "Name")
     run("Fill", "cboSourceKey", "Name")
     run("LeaveKey")
+    clear_rows(run)
 
 
 def tables(case):
@@ -225,14 +233,70 @@ def starting_map(case):
         case.same(run("OpenWindow", case.ws.Range("B2")), "", "opens")
         case.same([run("Shown", name) for name in ("cboSheet", "cboTable", "cboTargetKey", "cboSourceKey")],
                   [case.ws.Name, "People", "", ""], "the table, and no key")
-        case.same(run("Map"), "<:Keep", "one empty row: nothing is linked, same header or not")
+        case.same(run("Map"), SAME_NAMES, "a row for each column with the same name, in table order")
         run("Fill", "cboTargetKey", "Name")
+        case.same(run("Map"), SAME_NAMES, "passing over a column removes nothing")
         run("LeaveKey")
-        case.same(run("Choices", "cboColumn1"), "Id|paid|Total|Note", "the key is no choice")
+        case.same(run("Map"), "paid<Paid:Keep|Total<Total:Keep", "the key's own row goes")
+        case.same(run("Choices", "cboColumn1"), "Id|paid|Note", "the key is no choice")
         case.same(run("Choices", "cboFrom1"), "Name|Paid|Total|Memo", "every source column")
         case.same(run("Shown", "cboSourceKey"), "", "the source key is not guessed")
         case.same((run("Shown", "optCancel"), run("Shown", "txtJoin")), (True, ", "), "defaults")
         case.same([run("IsEnabled", name) for name in ("btnAdd", "txtJoin")], [True, False], "no Join yet")
+
+
+def same_names_copied(case):
+    """Straight from opening: the key, then Copy. Total has a formula, so Keep leaves it alone."""
+    table = tables(case)
+    table.DataBodyRange.Cells(2, 3).ClearContents()
+
+    with window(case) as run:
+        run("OpenWindow", case.ws.Range("A1"))
+        run("Fill", "cboTargetKey", "Name")
+        run("Fill", "cboSourceKey", "Name")
+        case.same(run("ClickCopy_"), "1 cell written.", "message")
+        case.same([(row[2], row[3]) for row in table.DataBodyRange.Value], [(1, 2), (7, 14)], "values")
+        case.same(table.DataBodyRange.Cells(1, 4).HasFormula, True, "formula")
+
+
+def changed_row_is_not_dropped(case):
+    """A row the user changed is theirs: the key empties its column, and Copy then tells them."""
+    tables(case)
+
+    for name, value, left in (("cboRule1", "Sum", "<Name:Sum"), ("cboFrom1", "Memo", "<Memo:Keep")):
+
+        with window(case) as run:
+            run("OpenWindow", case.ws.Range("A1"))
+            run("Fill", name, value)
+            run("Fill", "cboTargetKey", "Name")
+            run("Fill", "cboSourceKey", "Name")
+            case.same(run("ClickCopy_"), "Row 1 is not complete: choose both columns, or remove it.", name)
+            case.same(run("Map"), f"{left}|paid<Paid:Keep|Total<Total:Keep", name)
+
+    with window(case) as run:
+        run("OpenWindow", case.ws.Range("A1"))
+        run("Fill", "cboRule2", "Sum")
+        run("Remove", 1)
+        run("Fill", "cboTargetKey", "paid")
+        run("LeaveKey")
+        case.same(run("Map"), "<Paid:Sum|Total<Total:Keep", "also after it moved up")
+        run("Fill", "cboTargetKey", "Total")
+        run("LeaveKey")
+        run("Remove", 1)
+        case.same(run("Map"), "<:Keep", "the last one leaves an empty row")
+
+
+def only_the_key_matches(case):
+    case.put("A1", [["Name", "Paid"], ["Ali", 5]])
+    case.put("H1", [["Name", "Amount"], ["Ali", None]])
+    case.ws.ListObjects.Add(SOURCE, case.ws.Range("H1:I2"), None, YES)
+
+    with window(case) as run:
+        run("OpenWindow", case.ws.Range("A1"))
+        case.same(run("Map"), "Name<Name:Keep", "opens")
+        run("Fill", "cboTargetKey", "Name")
+        run("LeaveKey")
+        case.same(run("Map"), "<:Keep", "an empty row in its place")
 
 
 def same_name(case):
@@ -351,7 +415,7 @@ def other_table(case):
         link(run, 1, "paid", "Paid", "Join")
         run("AddRow")
         run("Fill", "cboTable", "Cities")
-        case.same(run("Map"), "<:Keep", "one empty row")
+        case.same(run("Map"), "Paid<Paid:Keep", "its own rows")
         case.same((run("Shown", "cboTargetKey"), run("Shown", "cboSourceKey")), ("", ""), "no key")
         case.same(run("Choices", "cboColumn1"), "City|Paid", "its columns")
         case.same(run("IsEnabled", "txtJoin"), False, "no Join")
@@ -364,6 +428,7 @@ def many_rows(case):
 
     with window(case) as run:
         run("OpenWindow", case.ws.Range("A1"))
+        case.same(run("Map"), "<:Keep", "no same name: one empty row")
         run("Fill", "cboTargetKey", "C1")
         run("LeaveKey")
 
@@ -386,7 +451,7 @@ def reopened(case):
         link(run, 1, "paid", "Paid")
         run("AddRow")
         run("OpenWindow", case.ws.Range("A1"))
-        case.same(run("Map"), "<:Keep", "nothing from before")
+        case.same(run("Map"), SAME_NAMES, "nothing from before")
 
 
 def changing(case):
@@ -444,6 +509,7 @@ def refusals(case):
         run("Fill", "cboTargetKey", "Name")
         case.same("key" in run("ClickCopy_"), True, "no source key")
         run("Fill", "cboSourceKey", "Name")
+        clear_rows(run)
         case.same(run("ClickCopy_"), "Add at least one column to copy.", "nothing linked")
         table.HeaderRowRange.Cells(1, 1).Select()
         case.same(run("OpenWindow", table.Range.Cells(1, 1)), "", "a table into itself, when it is the only one")
@@ -489,5 +555,6 @@ def own_row(case):
 
 
 CASES = {f"copy_into_table_form/{function.__name__}": function for function in (
-    starting_map, same_name, line_break_in_header, used_columns, removing, half_filled, key_takes_column, other_table, many_rows, reopened,
+    starting_map, same_names_copied, changed_row_is_not_dropped, only_the_key_matches,
+    same_name, line_break_in_header, used_columns, removing, half_filled, key_takes_column, other_table, many_rows, reopened,
     changing, one_column, cancelled_keeps_map, refusals, from_the_toolbox, layout, own_row)}
