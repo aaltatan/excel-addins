@@ -34,9 +34,27 @@ Public Sub Fill(ByVal name As String, ByVal value As Variant)
 
 End Sub
 
-Public Sub Choose(ByVal line As Long)
+Public Sub AddRow()
 
-    frmTransfer.Controls("lstMap").ListIndex = line
+    frmTransfer.btnAdd_Click
+
+End Sub
+
+Public Sub Remove(ByVal number As Long)
+
+    frmTransfer.RemoveRow number
+
+End Sub
+
+Public Sub LeaveKey()
+
+    frmTransfer.ApplyKey
+
+End Sub
+
+Public Sub ScrollTo(ByVal number As Long)
+
+    frmTransfer.ScrollToRow number
 
 End Sub
 
@@ -52,16 +70,50 @@ Public Function IsEnabled(ByVal name As String) As Boolean
 
 End Function
 
+' The rows on screen: column<source:when filled.
 Public Function Map() As String
+
+    Dim number As Long
+    Dim item As Object
+
+    For Each item In frmTransfer.Controls
+
+        If item.Name Like "cboColumn#*" Then
+
+            If item.Visible Then number = number + 1
+
+        End If
+
+    Next item
 
     Dim index As Long
 
-    With frmTransfer.Controls("lstMap")
+    For index = 1 To number
+        Map = Map & IIf(index = 1, "", "|") & frmTransfer.Controls("cboColumn" & index).Text & "<" & _
+              frmTransfer.Controls("cboFrom" & index).Text & ":" & frmTransfer.Controls("cboRule" & index).Text
+    Next index
+
+End Function
+
+Public Function Choices(ByVal name As String) As String
+
+    Dim index As Long
+
+    With frmTransfer.Controls(name)
 
         For index = 0 To .ListCount - 1
-            Map = Map & IIf(index = 0, "", "|") & .List(index, 0) & "<" & .List(index, 1) & ":" & .List(index, 2)
+            Choices = Choices & IIf(index = 0, "", "|") & .List(index)
         Next index
 
+    End With
+
+End Function
+
+Public Function RowInSight(ByVal number As Long) As Boolean
+
+    With frmTransfer.Controls("cboColumn" & number)
+        RowInSight = .Top >= frmTransfer.Controls("fraRows").ScrollTop And _
+                     .Top + .Height <= frmTransfer.Controls("fraRows").ScrollTop + frmTransfer.Controls("fraRows").InsideHeight
     End With
 
 End Function
@@ -70,9 +122,9 @@ Public Sub LinkPaid()
 
     Fill "cboTargetKey", "Name"
     Fill "cboSourceKey", "Name"
-    Choose 1
-    Fill "cboTakes", "Paid"
-    Fill "cboFilled", "Replace"
+    Fill "cboColumn1", "paid"
+    Fill "cboFrom1", "Paid"
+    Fill "cboRule1", "Replace"
 
 End Sub
 
@@ -135,17 +187,18 @@ def window(case):
         copy.Close(False)
 
 
-def link(run, line, source, filled="Replace"):
-    run("Choose", line)
-    run("Fill", "cboTakes", source)
-    run("Fill", "cboFilled", filled)
+def link(run, row, column, source, filled="Replace"):
+    run("Fill", f"cboColumn{row}", column)
+    run("Fill", f"cboFrom{row}", source)
+    run("Fill", f"cboRule{row}", filled)
 
 
 def open_with_key(case, run):
-    """The window, with Name as the key on both sides and nothing linked."""
+    """The window, with Name as the key on both sides and one empty row."""
     run("OpenWindow", case.ws.Range("A1"))
     run("Fill", "cboTargetKey", "Name")
     run("Fill", "cboSourceKey", "Name")
+    run("LeaveKey")
 
 
 def tables(case):
@@ -166,16 +219,154 @@ def starting_map(case):
         case.same(run("OpenWindow", case.ws.Range("B2")), "", "opens")
         case.same([run("Shown", name) for name in ("cboSheet", "cboTable", "cboTargetKey", "cboSourceKey")],
                   [case.ws.Name, "People", "", ""], "the table, and no key")
-        case.same(run("Map"), "Id<-:|Name<-:|paid<-:|Total<-:|Note<-:", "nothing is linked, same header or not")
+        case.same(run("Map"), "<:Keep", "one empty row: nothing is linked, same header or not")
         run("Fill", "cboTargetKey", "Name")
-        case.same(run("Map"), "Id<-:|paid<-:|Total<-:|Note<-:", "the key leaves the map")
+        run("LeaveKey")
+        case.same(run("Choices", "cboColumn1"), "Id|paid|Total|Note", "the key is no choice")
+        case.same(run("Choices", "cboFrom1"), "Name|Paid|Total|Memo", "every source column")
         case.same(run("Shown", "cboSourceKey"), "", "the source key is not guessed")
         case.same((run("Shown", "optCancel"), run("Shown", "txtJoin")), (True, ", "), "defaults")
-        case.same([run("IsEnabled", name) for name in ("cboTakes", "cboFilled", "txtJoin")], [True, False, False],
-                  "nothing chosen for Id")
-        run("Choose", 1)
-        run("Fill", "cboTakes", "Paid")
-        case.same(run("Map"), "Id<-:|paid<Paid:Keep|Total<-:|Note<-:", "a filled cell is kept unless told otherwise")
+        case.same([run("IsEnabled", name) for name in ("btnAdd", "txtJoin")], [True, False], "no Join yet")
+
+
+def same_name(case):
+    tables(case)
+
+    with window(case) as run:
+        open_with_key(case, run)
+        run("Fill", "cboColumn1", "paid")
+        case.same(run("Map"), "paid<Paid:Keep", "filled in, capital or small letters alike")
+        run("Fill", "cboColumn1", "Note")
+        case.same(run("Map"), "Note<:Keep", "the guess does not stay")
+        run("Fill", "cboFrom1", "Memo")
+        run("Fill", "cboColumn1", "Total")
+        case.same(run("Map"), "Total<Memo:Keep", "the user's choice stays")
+
+
+def used_columns(case):
+    tables(case)
+
+    with window(case) as run:
+        open_with_key(case, run)
+        run("Fill", "cboColumn1", "paid")
+        run("AddRow")
+        case.same(run("Choices", "cboColumn2"), "Id|Total|Note", "a used column is no choice")
+        case.same(run("Choices", "cboColumn1"), "Id|paid|Total|Note", "but in its own row")
+        run("Fill", "cboColumn2", "Id")
+        case.same(run("Choices", "cboColumn1"), "paid|Total|Note", "the first row follows")
+        run("AddRow")
+        case.same(run("IsEnabled", "btnAdd"), True, "one more fits")
+        run("AddRow")
+        case.same(run("IsEnabled", "btnAdd"), False, "a row for each column")
+        case.same(run("Map"), "paid<Paid:Keep|Id<:Keep|<:Keep|<:Keep", "rows")
+
+
+def removing(case):
+    tables(case)
+
+    with window(case) as run:
+        open_with_key(case, run)
+        link(run, 1, "paid", "Paid", "Sum")
+        run("AddRow")
+        link(run, 2, "Total", "Total")
+        run("AddRow")
+        link(run, 3, "Note", "Memo", "Join")
+        run("Remove", 2)
+        case.same(run("Map"), "paid<Paid:Sum|Note<Memo:Join", "the others keep theirs")
+        case.same(run("IsEnabled", "txtJoin"), True, "still a Join")
+        case.same(run("Choices", "cboColumn1"), "Id|paid|Total", "Total is free again")
+        run("Remove", 2)
+        run("Remove", 1)
+        case.same(run("Map"), "<:Keep", "the only row is emptied")
+        case.same(run("IsEnabled", "txtJoin"), False, "no Join")
+        run("AddRow")
+        case.same(run("Map"), "<:Keep|<:Keep", "nothing left from before")
+
+
+def half_filled(case):
+    table = tables(case)
+    message = "Row 2 is not complete: choose both columns, or remove it."
+
+    with window(case) as run:
+        open_with_key(case, run)
+        link(run, 1, "paid", "Paid")
+        run("AddRow")
+        run("Fill", "cboColumn2", "Note")
+        case.same(run("ClickCopy_"), message, "no source")
+        case.same([(row[2], row[4]) for row in table.DataBodyRange.Value], [(1, "a"), (2, None)], "nothing written")
+        case.same(run("Map"), "paid<Paid:Replace|Note<:Keep", "rows kept")
+        run("Remove", 2)
+        run("AddRow")
+        run("Fill", "cboFrom2", "Memo")
+        case.same(run("ClickCopy_"), message, "no table column")
+        run("Remove", 2)
+        run("AddRow")
+        case.same(run("ClickCopy_"), "2 cells written.", "an empty row is ignored")
+
+
+def key_takes_column(case):
+    table = tables(case)
+
+    with window(case) as run:
+        open_with_key(case, run)
+        link(run, 1, "paid", "Paid", "Keep")
+        run("Fill", "cboTargetKey", "paid")
+        run("Fill", "cboTargetKey", "Id")
+        run("LeaveKey")
+        case.same(run("Map"), "paid<Paid:Keep", "passing over a column empties nothing")
+        case.same(run("Choices", "cboColumn1"), "Name|paid|Total|Note", "the old key is a choice")
+        run("Fill", "cboTargetKey", "paid")
+        case.same(run("ClickCopy_"), "Row 1 is not complete: choose both columns, or remove it.", "message")
+        case.same(run("Map"), "<Paid:Keep", "the key's column leaves the row")
+        case.same([row[2] for row in table.DataBodyRange.Value], [1, 2], "nothing written")
+
+
+def other_table(case):
+    tables(case)
+    case.put("A10", [["City", "Paid"], ["Hama", 1]])
+    case.ws.ListObjects.Add(SOURCE, case.ws.Range("A10:B11"), None, YES).Name = "Cities"
+
+    with window(case) as run:
+        open_with_key(case, run)
+        link(run, 1, "paid", "Paid", "Join")
+        run("AddRow")
+        run("Fill", "cboTable", "Cities")
+        case.same(run("Map"), "<:Keep", "one empty row")
+        case.same((run("Shown", "cboTargetKey"), run("Shown", "cboSourceKey")), ("", ""), "no key")
+        case.same(run("Choices", "cboColumn1"), "City|Paid", "its columns")
+        case.same(run("IsEnabled", "txtJoin"), False, "no Join")
+
+
+def many_rows(case):
+    case.put("A1", [["Key", "Value"], ["a", 1]])
+    case.put("H1", [[f"C{number}" for number in range(1, 13)], [None] * 12])
+    case.ws.ListObjects.Add(SOURCE, case.ws.Range("H1:S2"), None, YES)
+
+    with window(case) as run:
+        run("OpenWindow", case.ws.Range("A1"))
+        run("Fill", "cboTargetKey", "C1")
+        run("LeaveKey")
+
+        while run("IsEnabled", "btnAdd") and run("Map").count("|") < 20:
+            run("AddRow")
+
+        case.same(run("Map").count("|") + 1, 11, "a row for each column but the key")
+        case.same((run("RowInSight", 1), run("RowInSight", 11)), (False, True), "Add shows the new row")
+        run("ScrollTo", 1)
+        case.same((run("RowInSight", 1), run("RowInSight", 11)), (True, False), "back up")
+        run("ScrollTo", 8)
+        case.same(run("RowInSight", 8), True, "down to a row")
+
+
+def reopened(case):
+    tables(case)
+
+    with window(case) as run:
+        open_with_key(case, run)
+        link(run, 1, "paid", "Paid")
+        run("AddRow")
+        run("OpenWindow", case.ws.Range("A1"))
+        case.same(run("Map"), "<:Keep", "nothing from before")
 
 
 def changing(case):
@@ -183,12 +374,11 @@ def changing(case):
 
     with window(case) as run:
         open_with_key(case, run)
-        link(run, 1, "Paid")
-        link(run, 3, "Memo", "Join")
-        run("Choose", 1)
-        case.same((run("Shown", "cboTakes"), run("Shown", "cboFilled")), ("Paid", "Replace"), "the lists follow the line")
-        run("Fill", "cboFilled", "Sum")
-        case.same(run("Map"), "Id<-:|paid<Paid:Sum|Total<-:|Note<Memo:Join", "map")
+        link(run, 1, "paid", "Paid")
+        run("AddRow")
+        link(run, 2, "Note", "Memo", "Join")
+        run("Fill", "cboRule1", "Sum")
+        case.same(run("Map"), "paid<Paid:Sum|Note<Memo:Join", "map")
         case.same(run("IsEnabled", "txtJoin"), True, "separator")
         run("Fill", "txtJoin", "\\n")
         case.same(run("ClickCopy_"), "4 cells written.", "message")
@@ -201,19 +391,9 @@ def one_column(case):
 
     with window(case) as run:
         open_with_key(case, run)
-        link(run, 3, "Memo")
+        link(run, 1, "Note", "Memo")
         case.same(run("ClickCopy_"), "2 cells written.", "message")
         case.same([(row[2], row[4]) for row in table.DataBodyRange.Value], [(1, "cash"), (2, "card")], "only Note")
-
-
-def other_key(case):
-    tables(case)
-
-    with window(case) as run:
-        open_with_key(case, run)
-        link(run, 1, "Paid")
-        run("Fill", "cboTargetKey", "Id")
-        case.same(run("Map"), "Name<-:|paid<Paid:Replace|Total<-:|Note<-:", "the links stay, the old key is back")
 
 
 def cancelled_keeps_map(case):
@@ -222,10 +402,10 @@ def cancelled_keeps_map(case):
 
     with window(case) as run:
         open_with_key(case, run)
-        link(run, 1, "Paid", "Sum")
+        link(run, 1, "paid", "Paid", "Sum")
         message = run("ClickCopy_")
         case.same("Nothing was copied" in message and '"Omar"' in message, True, message)
-        case.same(run("Map"), "Id<-:|paid<Paid:Sum|Total<-:|Note<-:", "map")
+        case.same(run("Map"), "paid<Paid:Sum", "map")
         case.same(table.DataBodyRange.Cells(1, 3).Value, 1, "nothing written")
         run("Fill", "optSkip", True)
         case.same("1 cell written." in run("ClickCopy_"), True, "then the rest")
@@ -244,10 +424,7 @@ def refusals(case):
         run("Fill", "cboTargetKey", "Name")
         case.same("key" in run("ClickCopy_"), True, "no source key")
         run("Fill", "cboSourceKey", "Name")
-        case.same("at least one" in run("ClickCopy_"), True, "nothing linked")
-        link(run, 1, "Paid")
-        run("Fill", "cboTakes", "(not copied)")
-        case.same("at least one" in run("ClickCopy_"), True, "unlinked again")
+        case.same(run("ClickCopy_"), "Add at least one column to copy.", "nothing linked")
         table.HeaderRowRange.Cells(1, 1).Select()
         case.same(run("OpenWindow", table.Range.Cells(1, 1)), "", "a table into itself, when it is the only one")
 
@@ -292,4 +469,5 @@ def own_row(case):
 
 
 CASES = {f"copy_into_table_form/{function.__name__}": function for function in (
-    starting_map, changing, one_column, other_key, cancelled_keeps_map, refusals, from_the_toolbox, layout, own_row)}
+    starting_map, same_name, used_columns, removing, half_filled, key_takes_column, other_table, many_rows, reopened,
+    changing, one_column, cancelled_keeps_map, refusals, from_the_toolbox, layout, own_row)}
