@@ -1,4 +1,6 @@
-"""Put "Copy into a table" into build/Advanced Copy.xlam, from addins/ and src/advanced-copy/.
+"""Put the window of "Copy into a table" into build/Advanced Copy.xlam, from addins/ and src/advanced-copy/.
+
+Its button on the Lookups tab is already in addins/, where form_grid.py gives it its place and key.
 
 copy_into_table.py             builds it, for check.py advanced-copy
 copy_into_table.py --publish   moves the built (and checked) file to addins/
@@ -10,60 +12,12 @@ import tempfile
 from pathlib import Path
 
 from build import ROOT, add_form, excel, system_text
-from similar_names import PUBLISHED, TARGET, apply_changes, publish
+from similar_names import PUBLISHED, TARGET, publish
 
 SOURCE = ROOT / "src" / "advanced-copy"
 
-# (module, text it holds exactly once, what comes in its place)
-CHANGES = [
-    ("svcLookup", "Private Function LiteralKey(", "Public Function LiteralKey("),
-    (
-        "frmAdvancedCopy",
-        "'   * Similar names: the algorithm, the score and its separator, and a dropdown in one cell.\n",
-        "'   * Similar names: the algorithm, the score and its separator, and a dropdown in one cell.\n"
-        "'\n"
-        "' CHANGED 2026-12-28 (asked by the user)\n"
-        "'   * Copy into a table: several columns at once, by a key (frmTransfer, svcTransfer).\n",
-    ),
-    (
-        "frmAdvancedCopy",
-        "Private Sub cboTableSheet_Change()\n",
-        """Public Sub btnTransfer_Click()
-
-    Const TOOL_NAME As String = "Copy into a table"
-
-    Dim problem As String
-
-    On Error GoTo Failed
-
-    If Not StartTool(True) Then Exit Sub
-
-    problem = frmTransfer.Prepare(svcTransfer.SourceRange(toolRange))
-
-    If problem <> "" Then
-        Unload frmTransfer
-        MsgBox problem, vbExclamation, TOOL_NAME
-
-        Exit Sub
-    End If
-
-    Me.Hide
-    frmTransfer.Show
-    Unload frmTransfer
-    FinishTool TOOL_NAME, ""
-
-    Exit Sub
-
-Failed:
-    coreErrors.HandleFailure TOOL_NAME
-    CloseAfterFailure
-
-End Sub
-
-Private Sub cboTableSheet_Change()
-""",
-    ),
-]
+MODULES = ("svcTransfer.bas", "clsTransferRow.cls")
+FORM = "frmTransfer.json"
 
 
 def import_module(project, path, folder):
@@ -75,68 +29,22 @@ def import_module(project, path, folder):
 
 
 def remove_older(project):
-    """The parts of an earlier build of this tool. True when there was one."""
-    if "svcTransfer" not in [component.Name for component in project.VBComponents]:
-        return False
+    """The parts of an earlier build of this tool; it can have been without some of them."""
+    ours = [Path(name).stem for name in (*MODULES, FORM)]
 
-    for name in ("svcTransfer", "frmTransfer"):
-        component = project.VBComponents(name)
-
-        # the name stays taken until the file is saved
-        component.Name = name + "Old"
-        project.VBComponents.Remove(component)
-
-    page = project.VBComponents("frmAdvancedCopy").Designer.Controls("mpTabs").Pages("pgLookups")
-
-    for name in [control.Name for control in page.Controls]:
-        if name in ("btnTransfer", "sepTransfer"):
-            page.Controls.Remove(name)
-
-    return True
+    for component in list(project.VBComponents):
+        if component.Name in ours:
+            # the name stays taken until the file is saved
+            component.Name += "Old"
+            project.VBComponents.Remove(component)
 
 
 def add_window(project):
-    """The form, and its button in a row of its own at the end of the Lookups tab."""
-    add_form(project, SOURCE / "frmTransfer.json")
-    main_form = project.VBComponents("frmAdvancedCopy")
-    tabs = main_form.Designer.Controls("mpTabs")
-    page = tabs.Pages("pgLookups")
-    like, like_line = page.Controls("btnFromTo"), page.Controls("sepFromTo")
+    add_form(project, SOURCE / FORM)
+    like = project.VBComponents("frmAdvancedCopy").Designer.Controls("mpTabs").Pages("pgLookups").Controls("btnFromTo")
 
     for control in project.VBComponents("frmTransfer").Designer.Controls:
         control.Font.Name, control.Font.Size = like.Font.Name, like.Font.Size
-
-    end = max(control.Top + control.Height for control in page.Controls)
-    last_tab = max(control.TabIndex for control in page.Controls)
-
-    line = page.Controls.Add("Forms.Label.1", "sepTransfer", True)
-    line.Left, line.Top, line.Width, line.Height = like_line.Left, end + 3, like_line.Width, like_line.Height
-    line.Caption = ""
-    line.BackColor, line.BackStyle = like_line.BackColor, like_line.BackStyle
-    line.BorderStyle, line.SpecialEffect = like_line.BorderStyle, like_line.SpecialEffect
-    line.TabIndex = last_tab + 1
-
-    button = page.Controls.Add("Forms.CommandButton.1", "btnTransfer", True)
-    button.Left, button.Top, button.Width, button.Height = like.Left, end + 7, like.Width, like.Height
-    button.Font.Name, button.Font.Size = like.Font.Name, like.Font.Size
-    button.Caption = "Copy into a table..."
-    button.ControlTipText = (
-        "Copies columns of the selected cells (with their header row) into a table, on the rows with the same key. "
-        "Opens a window to link the columns."
-    )
-    button.TabIndex = last_tab + 2
-
-    # 21 for the tab strip and the borders, 6 more or the tab shows scroll bars (MeasureDesign)
-    grow = button.Top + button.Height + 27 - tabs.Height
-
-    if grow > 0:
-        below = [c for c in main_form.Designer.Controls if c.Parent.Name == "frmAdvancedCopy" and c.Top >= tabs.Top + tabs.Height - 1]
-
-        for control in below:
-            control.Top += grow
-
-        tabs.Height += grow
-        main_form.Properties("Height").Value += grow
 
 
 def main():
@@ -154,10 +62,11 @@ def main():
         book = app.Workbooks.Open(str(work))
 
         try:
-            if not remove_older(book.VBProject):
-                apply_changes(book.VBProject, CHANGES)
+            remove_older(book.VBProject)
 
-            import_module(book.VBProject, SOURCE / "svcTransfer.bas", tmp)
+            for name in MODULES:
+                import_module(book.VBProject, SOURCE / name, tmp)
+
             add_window(book.VBProject)
             book.Save()
 
