@@ -765,16 +765,16 @@ def import_search(app, project, folder):
         sys.exit(f"{PUBLISHED.name} already holds svcSearch")
 
 
-def publish():
-    if not TARGET.exists():
+def publish(published=PUBLISHED, target=TARGET):
+    if not target.exists():
         sys.exit("Build it first, without --publish")
 
-    if PUBLISHED.stat().st_mtime > TARGET.stat().st_mtime:
-        sys.exit(f"{PUBLISHED.name} changed after the build: build and check again")
+    if published.stat().st_mtime > target.stat().st_mtime:
+        sys.exit(f"{published.name} changed after the build: build and check again")
 
-    shutil.copyfile(TARGET, PUBLISHED)
-    TARGET.unlink()  # else check.py would go on testing it instead of the published file
-    print(f"Published {PUBLISHED}")
+    shutil.copyfile(target, published)
+    target.unlink()  # else check.py would go on testing it instead of the published file
+    print(f"Published {published}")
 
 
 def main():

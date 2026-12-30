@@ -72,6 +72,7 @@ Public Sub LinkPaid()
     Fill "cboSourceKey", "Name"
     Choose 1
     Fill "cboTakes", "Paid"
+    Fill "cboFilled", "Replace"
 
 End Sub
 
@@ -172,6 +173,9 @@ def starting_map(case):
         case.same((run("Shown", "optCancel"), run("Shown", "txtJoin")), (True, ", "), "defaults")
         case.same([run("IsEnabled", name) for name in ("cboTakes", "cboFilled", "txtJoin")], [True, False, False],
                   "nothing chosen for Id")
+        run("Choose", 1)
+        run("Fill", "cboTakes", "Paid")
+        case.same(run("Map"), "Id<-:|paid<Paid:Keep|Total<-:|Note<-:", "a filled cell is kept unless told otherwise")
 
 
 def changing(case):

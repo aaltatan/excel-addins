@@ -14,7 +14,7 @@ import win32process
 from build import ADDINS, ROOT, excel
 
 # add-ins without a src folder: the copy in build/ when there is one, else the published file
-PUBLISHED = {"advanced-copy": "Advanced Copy"}
+PUBLISHED = {"advanced-copy": "Advanced Copy", "date-picker": "Date Picker"}
 
 # A VBA dialog never returns, so Excel is ended when one case takes this long.
 TIMEOUT = 180

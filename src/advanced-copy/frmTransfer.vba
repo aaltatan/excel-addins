@@ -150,7 +150,7 @@ Private Sub cboTable_Change()
         For index = 0 To UBound(takesFrom)
             cboTargetKey.AddItem target.ListColumns(index + 1).Name
             takesFrom(index) = 0
-            filledRules(index) = svcTransfer.WHEN_REPLACE
+            filledRules(index) = svcTransfer.WHEN_KEEP
         Next index
 
     End If

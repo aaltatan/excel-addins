@@ -38,7 +38,7 @@ so that it does not look like a part of "From / to a table" (decided after tryin
   cell does. Click a line, then change it in the two lists below.
 - **Linked at the start (decided after trying it):** nothing, also when the headers are the same. The
   user links column by column, and may copy only one.
-- **When filled, per column (decided):** Replace (default), Sum, Join, Keep. One join separator for
+- **When filled, per column (decided):** Replace, Sum, Join, Keep (default). One join separator for
   all columns, `, ` at first; `\n` is a new line.
 - **Record not found (decided):** Cancel everything (default), or Skip it and copy the rest.
 

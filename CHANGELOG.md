@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Advanced Copy:** in Copy into a table, a filled cell keeps its content unless you choose Replace, Sum or
+  Join. Before, it was replaced.
+- **Date Picker:** on a cell that holds only a year, such as 2025, it starts on 1 January of that year
+  instead of today.
+- **Date Picker:** in a cell with a number format, the date shows as a date, not as a number such as 45658.
+
 ## 1.2.0 (2026-12-28)
 
 ### Added
