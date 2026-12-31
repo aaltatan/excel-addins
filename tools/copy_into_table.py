@@ -28,9 +28,9 @@ def import_module(project, path, folder):
         sys.exit(f"{PUBLISHED.name} already holds {path.stem}")
 
 
-def remove_older(project):
+def remove_older(project, names=(*MODULES, FORM)):
     """The parts of an earlier build of this tool; it can have been without some of them."""
-    ours = [Path(name).stem for name in (*MODULES, FORM)]
+    ours = [Path(name).stem for name in names]
 
     for component in list(project.VBComponents):
         if component.Name in ours:
