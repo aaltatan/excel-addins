@@ -24,7 +24,7 @@ Private Const TOOL_NAME As String = "Copy into a table"
 Private Const NOTHING_COPIED As String = "Nothing was copied. "
 
 ' Range.Formula can't read a block holding a longer text, so coreUndo could not put it back.
-Private Const LONGEST_TEXT As Long = 8192
+Public Const LONGEST_TEXT As Long = 8192
 
 ' A MsgBox shows about 1000 characters.
 Private Const MOST_LISTED As Long = 10
@@ -377,7 +377,7 @@ End Function
 '------------------------------------------------------------------------------
 
 ' .Value keeps dates as dates, but rounds currency to 4 decimals: those from .Value2.
-Private Function ExactValues(ByVal source As Range) As Variant
+Public Function ExactValues(ByVal source As Range) As Variant
 
     Dim shownValues As Variant
     Dim rawValues As Variant

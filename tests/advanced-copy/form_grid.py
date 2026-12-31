@@ -128,7 +128,7 @@ def keys(case):
                 if key.isdigit():
                     case.same(press(96 + int(key)), name, f"{key} of the number pad")
 
-            case.same(press(ord("Q")), "", "a key without a tool")
+            case.same(press(ord("Z")), "", "a key without a tool")
 
         finally:
             case.app.Run(f"'{copy.Name}'!CloseForm")

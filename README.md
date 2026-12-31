@@ -29,6 +29,19 @@ web or on a Mac. Recipes needs Excel 2013 or later.
 Every button has a key, shown in brackets under it: `[C]` copies, `[Shift+T]` opens Copy into a table. The
 keys work on every tab, except while you type in a box: press Tab to leave the box first.
 
+## Long list to table (Advanced Copy)
+
+Turns a long list into rows and columns: the reverse of Copy as long list. Of the list's columns, the last one is
+the value, the one before it gives the titles across the top, and the others label the rows.
+
+- **Into cells** asks for the top left cell. It writes over empty cells only, and Ctrl+Z removes the table.
+  **Clipboard** copies the table instead, but codes such as `007` lose their zeros when you paste it.
+- **Sum** adds the numbers that land in the same cell, and **Join** writes them one after the other with the
+  separator (`\n` is a line break). Texts and dates are always joined.
+- Labels must be exactly the same to share a row or a column: `ali` and `Ali` are two rows.
+- Hidden rows are read too. The result has no number formats, so hours show as `0.25` until you format them.
+- The list must be in separate columns. Split what Copy as long list makes first (Data › Text to Columns).
+
 ## Find similar names (Advanced Copy)
 
 - **Algorithm:** Similarity takes every name that reaches the minimum score. The others are those of

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Advanced Copy:** Long list to table (Q) turns a long list into a table of rows and columns, in cells or on
+  the clipboard. Several numbers for one cell are summed or joined with a separator; texts are joined.
+
 ## 1.3.0 (2026-12-31)
 
 ### Added
